@@ -7,7 +7,16 @@ const clients = new Map<string, Set<WebSocket>>();
 let wss: WebSocketServer | null = null;
 
 export function setupWebSocket(httpServer: Server) {
-  wss = new WebSocketServer({ server: httpServer, path: "/ws" });
+  const notificationServer = new WebSocketServer({ noServer: true });
+  wss = notificationServer;
+
+  // Leave other upgrade paths to their owners, including Vite's live reload.
+  httpServer.on("upgrade", (req, socket, head) => {
+    if (parse(req.url || "").pathname !== "/ws") return;
+    notificationServer.handleUpgrade(req, socket, head, (ws) => {
+      notificationServer.emit("connection", ws, req);
+    });
+  });
 
   wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
     const qs = parse(req.url || "", true);
