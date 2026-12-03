@@ -36,7 +36,7 @@ test("confirmed services, binding, and public routing remain consistent", async 
   }
   assert.equal(route("/assets/app.js"), "app");
   assert.equal(route("/.well-known/assetlinks.json"), "app");
-  assert.equal(config.crons.length, 3);
+  assert.equal(Object.hasOwn(config, "crons"), false, "Scheduling is owned by an external scheduler");
 });
 
 test("API function fetches the frontend through its binding and blocks internal previews", async () => {

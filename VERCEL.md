@@ -48,19 +48,41 @@ Do not use live gateway/email credentials to test Preview deployments.
 
 ## Scheduled jobs
 
-The top-level `crons` use the existing job frequencies:
+The confirmed setup uses an **external scheduler**, not Vercel Cron Jobs.
+There is intentionally no top-level `crons` entry in `vercel.json`.
+Configure your scheduler to send HTTPS **GET** requests to the production
+domain at the existing job frequencies:
 
-| Endpoint | UTC schedule |
-| --- | --- |
-| `/api/cron/recurring` | Hourly |
-| `/api/cron/expire-payments` | Every 30 minutes |
-| `/api/cron/recover-payments` | Every 10 minutes |
+| Endpoint | UTC cron expression | Frequency |
+| --- | --- | --- |
+| `/api/cron/recurring` | `0 * * * *` | Hourly |
+| `/api/cron/expire-payments` | `*/30 * * * *` | Every 30 minutes |
+| `/api/cron/recover-payments` | `*/10 * * * *` | Every 10 minutes |
 
-These frequencies require **Vercel Pro or Enterprise**. Vercel Hobby permits
-only daily cron execution and rejects these expressions at deployment. If
-using Hobby, remove `crons` and configure an external scheduler to call the
-same authenticated endpoints at these frequencies; do not silently change
-donation maintenance to a daily schedule.
+For each request, configure this header in the scheduler's **secret settings**:
+
+```text
+Authorization: Bearer <CRON_SECRET>
+```
+
+`<CRON_SECRET>` is a placeholder for the same secret configured in Vercel.
+Never place the actual value in a URL, source code, or chat. For example, the
+recurring job's target URL is `https://<your-production-domain>/api/cron/recurring`;
+replace the example domain only after your deployment URL is known.
+
+Set the scheduler timeout to at least 300 seconds if supported. Monitor
+failures rather than rapidly retrying payment operations. A successful response
+has `ok: true`, or `skipped: true` when another invocation already owns the lock.
+An unauthorized request returns 401. Missing `CRON_SECRET` or disabled payment
+jobs returns 503, intentionally without processing donations.
+
+The scheduler must be able to reach your production deployment. If Vercel
+Deployment Protection is enabled, configure the scheduler's supported
+protection-bypass mechanism separately; the app's bearer token alone does not
+bypass Vercel's outer protection.
+
+This avoids requiring Vercel Pro's frequent built-in cron support; it does not
+remove Vercel Functions limits or the external scheduler's own limits.
 
 The endpoints check `CRON_SECRET` and activation before doing work, and use
 MongoDB locks to prevent overlapping scheduled invocations. The function's
@@ -69,8 +91,9 @@ instance terminates. This does not turn multi-step external gateway/email
 operations into atomic transactions. Monitor errors and test provider
 idempotency before processing real donations at scale.
 
-Cron jobs run against Production deployments. `vercel dev` does not execute
-live payment jobs automatically.
+Point the external scheduler at Production only, not Preview deployments.
+`vercel dev` does not execute live payment jobs automatically. No external
+scheduler account or jobs have been created by these repository changes.
 
 ## Notifications
 

@@ -46,10 +46,5 @@
     { "source": "/images/(.*)", "destination": { "service": "app" } },
     { "source": "/.well-known/(.*)", "destination": { "service": "app" } },
     { "source": "/(.*)", "destination": { "service": "api" } }
-  ],
-  "crons": [
-    { "path": "/api/cron/recurring", "schedule": "0 * * * *" },
-    { "path": "/api/cron/expire-payments", "schedule": "*/30 * * * *" },
-    { "path": "/api/cron/recover-payments", "schedule": "*/10 * * * *" }
   ]
 }
