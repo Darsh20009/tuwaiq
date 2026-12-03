@@ -3,7 +3,7 @@ import {
   DollarSign, UserCheck, Newspaper, Image, CreditCard, BarChart3, Globe, Home,
   ChevronRight, Shield, Truck, Package, Heart, Clock, CalendarDays, Bell,
   TrendingUp, ArrowLeftRight, MessageSquare, Calculator, Code2, Megaphone,
-  Send, Inbox, Activity, Award, Bot, MonitorSmartphone,
+  Send, Inbox, Activity, Award, Bot, MonitorSmartphone, Heart,
 } from "lucide-react";
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarMenu,
@@ -30,6 +30,7 @@ const adminGroups = [
       { title: "بانر الصفحة الرئيسية", icon: Image, url: "/admin/slider" },
       { title: "البانر الإعلاني العائم", icon: Megaphone, url: "/admin/banners" },
       { title: "محرر الصفحات", icon: Globe, url: "/admin/pages" },
+      { title: "الخدمات الإنسانية", icon: Heart, url: "/admin/services" },
       { title: "الأخبار", icon: Newspaper, url: "/admin/news" },
       { title: "الحملات الخيرية", icon: Megaphone, url: "/admin/campaigns" },
       { title: "الأسئلة الشائعة", icon: MessageSquare, url: "/admin/faq" },

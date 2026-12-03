@@ -19,36 +19,9 @@ import { SiApple } from "react-icons/si";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import { useIsAppleDevice } from "@/hooks/use-apple-pay";
+import { getServiceIcon, getServiceTheme, type ManagedService } from "@/lib/serviceCatalog";
 
-const CAMPAIGN_AMOUNTS: Record<string, number[]> = {
-  "":       [15, 50, 100, 200, 500, 1000],
-  general:  [15, 50, 100, 200, 500, 1000],
-  umrah:    [100, 300, 500, 750, 1500, 3000],
-  families: [15, 50, 100, 200, 500],
-  orphan:   [100, 200, 350, 500, 1000],
-  relief:   [15, 50, 100, 200, 500],
-};
-
-const UMRAH_LABELS: Record<number, string> = {
-  100: "مساهمة رمزية", 300: "مساهمة", 500: "مساهمة كبيرة",
-  750: "باقة متوسطة", 1500: "باقة كبيرة", 3000: "كفالة معتمر كامل",
-};
-
-const CAMPAIGN_OPTIONS = [
-  { id: "",        label: "تبرع عام",           icon: Heart,     color: "#059669" },
-  { id: "umrah",   label: "كفالة عمرة",          icon: Globe2,    color: "#059669" },
-  { id: "families",label: "كفالة أسر أرامل",    icon: Home,      color: "#0ea5e9" },
-  { id: "orphan",  label: "كفالة يتيم",           icon: Baby,      color: "#f59e0b" },
-  { id: "relief",  label: "تفريج كربة",           icon: HandHeart, color: "#8b5cf6" },
-];
-
-const BANK_ACCOUNTS: Record<string, { name: string; iban: string }> = {
-  umrah:   { name: "مصرف الراجحي",              iban: "SA3080 0005896080195679 23" },
-  families:{ name: "البنك العربي الوطني (ANB)", iban: "SA6930 4001080958103900018" },
-  orphan:  { name: "بنك البلاد",                iban: "SA2315 0009991461280000007" },
-  relief:  { name: "مصرف الراجحي",              iban: "SA3080 0005896080195679 23" },
-  general: { name: "مصرف الراجحي",              iban: "SA3080 0005896080195679 23" },
-};
+const DEFAULT_AMOUNTS = [15, 50, 100, 200, 500, 1000];
 
 const schema = z.object({
   donorName: z.string().min(2, "يرجى إدخال اسمك للشهادة"),
@@ -70,12 +43,44 @@ export function DonationCard() {
   const params = new URLSearchParams(search);
   const { toast } = useToast();
 
-  const initialCampaign = params.get("campaignId") || "";
-  const campaignAmounts = CAMPAIGN_AMOUNTS[initialCampaign] || CAMPAIGN_AMOUNTS[""];
-  const initialAmount = parseInt(params.get("amount") || "") || campaignAmounts[0] || 15;
+  const initialCampaign = params.get("service") || params.get("type") || params.get("campaignId") || "";
+  const initialAmount = parseInt(params.get("amount") || "") || DEFAULT_AMOUNTS[0];
 
   const [selectedAmount, setSelectedAmount] = useState<number>(initialAmount);
   const [selectedCampaign, setSelectedCampaign] = useState<string>(initialCampaign);
+  const { data: services = [] } = useQuery<ManagedService[]>({
+    queryKey: ["/api/services"],
+    queryFn: async () => {
+      const response = await fetch("/api/services");
+      return response.ok ? response.json() : [];
+    },
+    staleTime: 30_000,
+  });
+  const { data: bankAccounts = [] } = useQuery<any[]>({
+    queryKey: ["/api/bank-accounts"],
+    queryFn: async () => {
+      const response = await fetch("/api/bank-accounts");
+      return response.ok ? response.json() : [];
+    },
+    staleTime: 300_000,
+  });
+  const selectedService = services.find((service) =>
+    service.slug === selectedCampaign || service.key === selectedCampaign || service.aliases?.includes(selectedCampaign));
+  const serviceAmounts = selectedService?.amounts?.length ? selectedService.amounts : DEFAULT_AMOUNTS;
+  const defaultBank = bankAccounts[0] || {};
+  const selectedBank = {
+    name: selectedService?.bankName || defaultBank.bankName || "تحويل بنكي",
+    iban: selectedService?.bankIban || defaultBank.iban || "",
+  };
+  const campaignOptions = [
+    { id: "", label: "تبرع عام", icon: Heart, color: "#059669" },
+    ...services.map((service) => ({
+      id: service.slug,
+      label: service.title,
+      icon: getServiceIcon(service.icon),
+      color: getServiceTheme(service.theme).accent,
+    })),
+  ];
   const isAppleDevice = useIsAppleDevice();
   const [payMethod, setPayMethod] = useState<"rajhi" | "apple" | "transfer">("rajhi");
   const [donationType, setDonationType] = useState<DonationType>("once");
@@ -119,10 +124,10 @@ export function DonationCard() {
     try {
       const formData = new FormData();
       const vals = form.getValues();
-      const bankKey = campaignToType[vals.campaignId || ""] || "general";
-      const bankInfo = BANK_ACCOUNTS[bankKey] || BANK_ACCOUNTS.general;
+      const bankInfo = selectedBank;
       formData.append("amount", String(vals.amount));
-      formData.append("type", bankKey);
+      formData.append("type", selectedService?.slug || "general");
+      if (selectedService?.id) formData.append("serviceId", selectedService.id);
       formData.append("donorName", vals.donorName || "فاعل خير");
       formData.append("donorPhone", vals.donorPhone || "");
       formData.append("donorEmail", vals.donorEmail || "");
@@ -191,18 +196,6 @@ export function DonationCard() {
     },
   });
 
-  const { data: umrahStats } = useQuery<any>({
-    queryKey: ["/api/donations/umrah-stats"],
-    queryFn: async () => {
-      const r = await fetch("/api/donations/umrah-stats");
-      return r.ok ? r.json() : null;
-    },
-    enabled: selectedCampaign === "umrah",
-    staleTime: 0,
-    refetchOnWindowFocus: true,
-    refetchInterval: 30_000,
-  });
-
   const enableTransfer = settings ? settings.enableBankTransfer !== false : true;
   const enableRajhiPayment = settings ? settings.enableRajhiPayment === true : false;
 
@@ -227,20 +220,10 @@ export function DonationCard() {
   useEffect(() => { form.setValue("amount", selectedAmount as any); }, [selectedAmount]);
   useEffect(() => {
     form.setValue("campaignId", selectedCampaign);
-    // Auto-pick the first valid amount when switching campaigns
-    const amounts = CAMPAIGN_AMOUNTS[selectedCampaign] || CAMPAIGN_AMOUNTS[""];
-    if (!amounts.includes(selectedAmount)) {
-      setSelectedAmount(amounts[0]);
+    if (!serviceAmounts.includes(selectedAmount)) {
+      setSelectedAmount(serviceAmounts[0] || DEFAULT_AMOUNTS[0]);
     }
-  }, [selectedCampaign]);
-
-  const campaignToType: Record<string, string> = {
-    umrah: "umrah",
-    families: "families",
-    orphan: "orphan",
-    relief: "relief",
-    "": "general",
-  };
+  }, [selectedCampaign, services]);
 
   // ─── Save phone for Google users ────────────────────────
   const handleSavePhone = async () => {
@@ -303,8 +286,9 @@ export function DonationCard() {
             credentials: "include",
             body: JSON.stringify({
               amount: data.amount,
-              type: campaignToType[data.campaignId || ""] || "general",
-              campaignId: data.campaignId || undefined,
+              type: selectedService?.slug || "general",
+              serviceId: selectedService?.id,
+              campaignId: /^[a-f\d]{24}$/i.test(data.campaignId || "") ? data.campaignId : undefined,
               frequency: donationType,
               duration,
               paymentMethod: "rajhi",
@@ -330,10 +314,11 @@ export function DonationCard() {
       await (donate as any)({
         amount: data.amount,
         campaignId: isValidObjectId ? data.campaignId : undefined,
+        serviceId: selectedService?.id,
         donorName: data.donorName,
         donorEmail: data.donorEmail || user?.email || "",
         donorPhone: data.donorPhone || user?.mobile || "",
-        type: campaignToType[data.campaignId || ""] || "general",
+        type: selectedService?.slug || "general",
         gateway: "rajhi",
         recurring: donationType !== "once" ? donationType : undefined,
       });
@@ -459,7 +444,7 @@ export function DonationCard() {
           <div>
             <p className="text-xs font-bold mb-3" style={{ color: "hsl(215 15% 42%)" }}>اختر وجهة التبرع</p>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {CAMPAIGN_OPTIONS.map((c) => (
+              {campaignOptions.map((c) => (
                 <button
                   key={c.id}
                   type="button"
@@ -493,59 +478,12 @@ export function DonationCard() {
                 <FormLabel className="text-xs font-bold" style={{ color: "hsl(215 15% 42%)" }}>
                   المبلغ (ريال سعودي){donationType !== "once" ? ` — ${donationType === "monthly" ? "شهرياً" : "يومياً"}` : ""}
                 </FormLabel>
-                {/* Umrah Progress Bar */}
-                {selectedCampaign === "umrah" && umrahStats && (
-                  <div className="rounded-xl px-4 py-3 border mb-3" style={{ background: "hsl(152 40% 97%)", borderColor: "hsl(152 40% 82%)" }}>
-                    <div className="flex items-center justify-between mb-2 text-xs font-bold" style={{ color: "hsl(152 42% 28%)" }}>
-                      <span>🕌 تقدم كفالة المعتمرين</span>
-                      <span style={{ color: "hsl(35 80% 45%)" }}>
-                        {umrahStats.completedPilgrims > 0
-                          ? `${umrahStats.completedPilgrims} معتمر مكتمل ✅`
-                          : umrahStats.totalPilgrims > 0
-                          ? `${umrahStats.totalPilgrims} معتمر في الطريق ⏳`
-                          : "نحو أول معتمر"}
-                      </span>
-                    </div>
-                    {/* Two-layer bar: confirmed (solid) + pending (lighter) */}
-                    <div className="relative h-3 rounded-full overflow-hidden" style={{ background: "hsl(152 40% 88%)" }}>
-                      {umrahStats.pendingAmount > 0 && (
-                        <div
-                          className="absolute inset-y-0 left-0 rounded-full transition-all duration-700"
-                          style={{
-                            width: `${Math.min(100, Math.round((((umrahStats.confirmedAmount || 0) + umrahStats.pendingAmount) % umrahStats.umrahCost) / umrahStats.umrahCost * 100))}%`,
-                            background: "hsl(152 40% 68%)",
-                          }}
-                        />
-                      )}
-                      <div
-                        className="absolute inset-y-0 left-0 rounded-full transition-all duration-700"
-                        style={{
-                          width: `${umrahStats.currentProgressPercent}%`,
-                          background: "linear-gradient(90deg, hsl(152 52% 38%) 0%, hsl(175 52% 34%) 100%)",
-                        }}
-                      />
-                    </div>
-                    <div className="flex items-center justify-between mt-1.5 text-[11px]" style={{ color: "hsl(152 30% 45%)" }}>
-                      <span>
-                        {umrahStats.currentProgress > 0
-                          ? `${umrahStats.currentProgress.toLocaleString("ar-SA")} ر.س نحو المعتمر القادم`
-                          : "لم تتجمع تبرعات بعد"}
-                        {umrahStats.pendingAmount > 0 && (
-                          <span className="mr-1 text-amber-600">(+ {umrahStats.pendingAmount.toLocaleString("ar-SA")} ر.س قيد المراجعة)</span>
-                        )}
-                      </span>
-                      <span className="font-bold">{umrahStats.currentProgressPercent}% من 3,000 ر.س</span>
-                    </div>
-                  </div>
-                )}
-
                 {(() => {
-                  const amts = CAMPAIGN_AMOUNTS[selectedCampaign] || CAMPAIGN_AMOUNTS[""];
+                  const amts = serviceAmounts;
                   return (
                     <div className="grid grid-cols-3 gap-1.5 mb-2">
                       {amts.map((a) => {
                         const active = selectedAmount === a && (field.value as any) == a;
-                        const isFullUmrah = selectedCampaign === "umrah" && a === 3000;
                         return (
                           <button
                             key={a}
@@ -555,25 +493,16 @@ export function DonationCard() {
                               "py-2 text-xs font-bold rounded-lg border-2 transition-all flex flex-col items-center leading-tight",
                               active
                                 ? "text-white"
-                                : isFullUmrah
-                                  ? "border-[hsl(35_80%_45%)] text-white"
-                                  : "border-[hsl(35_15%_88%)] hover:border-[hsl(152_42%_50%)]"
+                                : "border-[hsl(35_15%_88%)] hover:border-[hsl(152_42%_50%)]"
                             )}
                             style={{
-                              backgroundColor: active
-                                ? isFullUmrah ? "hsl(35 80% 45%)" : "hsl(152 42% 28%)"
-                                : isFullUmrah ? "hsl(35 80% 45%)" : "white",
-                              borderColor: active
-                                ? isFullUmrah ? "hsl(35 80% 45%)" : "hsl(152 42% 28%)"
-                                : isFullUmrah ? "hsl(35 80% 45%)" : undefined,
-                              color: active || isFullUmrah ? "white" : "hsl(152 42% 28%)",
+                              backgroundColor: active ? "hsl(152 42% 28%)" : "white",
+                              borderColor: active ? "hsl(152 42% 28%)" : undefined,
+                              color: active ? "white" : "hsl(152 42% 28%)",
                             }}
                             data-testid={`amount-${a}`}
                           >
                             <span>{a.toLocaleString("ar-SA")}</span>
-                            {selectedCampaign === "umrah" && UMRAH_LABELS[a] && (
-                              <span className="text-[9px] opacity-80">{UMRAH_LABELS[a]}</span>
-                            )}
                           </button>
                         );
                       })}
@@ -581,15 +510,14 @@ export function DonationCard() {
                   );
                 })()}
 
-                {selectedCampaign !== "umrah" && (
-                  <FormControl>
+                <FormControl>
                     <div className="relative">
                       <Input
                         type="number"
                         inputMode="decimal"
                         step="1"
-                        min="1"
-                        max="1000000"
+                        min={selectedService?.minAmount || 1}
+                        max={selectedService?.maxAmount || 1000000}
                         className="h-12 text-xl font-bold text-center pr-4 border-2 focus:border-[hsl(152_42%_28%)] rounded-xl"
                         placeholder="أو أدخل مبلغاً آخر"
                         {...field}
@@ -600,8 +528,7 @@ export function DonationCard() {
                       />
                       <span className="absolute left-4 top-1/2 -translate-y-1/2 text-sm font-bold" style={{ color: "hsl(215 15% 52%)" }}>ر.س</span>
                     </div>
-                  </FormControl>
-                )}
+                </FormControl>
                 <FormMessage />
               </FormItem>
             )}

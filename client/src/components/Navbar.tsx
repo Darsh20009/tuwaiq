@@ -21,6 +21,8 @@ import {
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import { useState, useEffect, useRef } from "react";
 import { AnnouncementBanner } from "@/components/AnnouncementBanner";
+import { useQuery } from "@tanstack/react-query";
+import { getServiceIcon, getServiceTheme, type ManagedService } from "@/lib/serviceCatalog";
 
 type MegaMenu = "services" | "about" | "governance" | "join" | null;
 
@@ -34,6 +36,24 @@ export function Navbar() {
   const [expandedSection, setExpandedSection] = useState<string | null>(null);
   const toggleSection = (s: string) => setExpandedSection((prev) => (prev === s ? null : s));
   const navRef = useRef<HTMLDivElement>(null);
+  const { data: managedServices = [] } = useQuery<ManagedService[]>({
+    queryKey: ["/api/services"],
+    queryFn: async () => {
+      const response = await fetch("/api/services");
+      return response.ok ? response.json() : [];
+    },
+    staleTime: 30_000,
+  });
+  const serviceLinks = managedServices.map((service) => {
+    const theme = getServiceTheme(service.theme);
+    return {
+      href: `/services/${service.slug}`,
+      label: service.title,
+      icon: getServiceIcon(service.icon),
+      color: "text-white",
+      accent: theme.accent,
+    };
+  });
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 10);
@@ -287,10 +307,7 @@ export function Navbar() {
                         {
                           key: "services", label: "الخدمات الإنسانية", icon: HandHeart,
                           links: [
-                            { href: "/services/hajj", icon: Globe2, label: "كفالة حاج" },
-                            { href: "/services/families", icon: Home, label: "كفالة أسر أرامل" },
-                            { href: "/services/orphan", icon: Baby, label: "كفالة يتيم" },
-                            { href: "/services/relief", icon: HandHeart, label: "تفريج كربة" },
+                            ...serviceLinks,
                             { href: "/services", icon: ClipboardList, label: "جميع الخدمات" },
                           ],
                         },
@@ -472,14 +489,9 @@ export function Navbar() {
                 {openMenu === "services" && (
                   <div className="absolute top-full right-0 mt-1.5 w-[260px] bg-white rounded-xl shadow-2xl border border-gray-100 p-2 z-50">
                     <p className="px-3 py-1.5 text-[10px] font-bold text-muted-foreground uppercase tracking-wider">خدماتنا الإنسانية</p>
-                    {[
-                      { href: "/services/hajj", icon: Globe2, color: "text-emerald-600 bg-emerald-50", label: "كفالة حاج" },
-                      { href: "/services/families", icon: Home, color: "text-sky-600 bg-sky-50", label: "كفالة أسر أرامل" },
-                      { href: "/services/orphan", icon: Baby, color: "text-amber-600 bg-amber-50", label: "كفالة يتيم" },
-                      { href: "/services/relief", icon: HandHeart, color: "text-violet-600 bg-violet-50", label: "تفريج كربة" },
-                    ].map((s) => (
+                    {serviceLinks.map((s) => (
                       <Link key={s.href + s.label} href={s.href} className={dropItem} onClick={() => setOpenMenu(null)}>
-                        <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${s.color}`}>
+                        <div className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0" style={{ backgroundColor: `${s.accent}18`, color: s.accent }}>
                           <s.icon className="w-4 h-4" />
                         </div>
                         {s.label}

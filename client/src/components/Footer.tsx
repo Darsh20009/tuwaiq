@@ -1,8 +1,19 @@
 import { Mail, Phone, MapPin, Heart, Building2, Globe2, Home, Baby, HandHeart, BookOpen, Users, Target, Newspaper, Scale, FileText, ClipboardList, Star, UserCog, Eye, Vote } from "lucide-react";
 import { Link } from "wouter";
 import { SiFacebook, SiInstagram, SiX, SiYoutube, SiSnapchat, SiTiktok } from "react-icons/si";
+import { useQuery } from "@tanstack/react-query";
+import { getServiceIcon, type ManagedService } from "@/lib/serviceCatalog";
 
 export function Footer() {
+  const { data: services = [] } = useQuery<ManagedService[]>({
+    queryKey: ["/api/services"],
+    queryFn: async () => {
+      const response = await fetch("/api/services");
+      return response.ok ? response.json() : [];
+    },
+    staleTime: 30_000,
+  });
+
   return (
     <footer className="bg-gradient-to-b from-gray-900 to-gray-950 text-white pt-16 pb-8">
       <div className="container mx-auto px-4">
@@ -193,24 +204,17 @@ export function Footer() {
               خدماتنا
             </h4>
             <ul className="space-y-3">
+              {services.slice(0, 6).map((service) => {
+                const Icon = getServiceIcon(service.icon);
+                return <li key={service.id}>
+                  <Link href={`/services/${service.slug}`} className="text-white/70 hover:text-white transition-colors flex items-center gap-2 text-sm">
+                    <Icon className="w-3.5 h-3.5 shrink-0" /> {service.title}
+                  </Link>
+                </li>;
+              })}
               <li>
-                <Link href="/services/hajj" className="text-white/70 hover:text-white transition-colors flex items-center gap-2 text-sm">
-                  <Globe2 className="w-3.5 h-3.5 shrink-0" /> كفالة حاج
-                </Link>
-              </li>
-              <li>
-                <Link href="/services/families" className="text-white/70 hover:text-white transition-colors flex items-center gap-2 text-sm">
-                  <Home className="w-3.5 h-3.5 shrink-0" /> كفالة أسر أرامل
-                </Link>
-              </li>
-              <li>
-                <Link href="/services/orphan" className="text-white/70 hover:text-white transition-colors flex items-center gap-2 text-sm">
-                  <Baby className="w-3.5 h-3.5 shrink-0" /> كفالة يتيم
-                </Link>
-              </li>
-              <li>
-                <Link href="/services/relief" className="text-white/70 hover:text-white transition-colors flex items-center gap-2 text-sm">
-                  <HandHeart className="w-3.5 h-3.5 shrink-0" /> تفريج كربة
+                <Link href="/services" className="text-white/70 hover:text-white transition-colors flex items-center gap-2 text-sm">
+                  <Globe2 className="w-3.5 h-3.5 shrink-0" /> جميع الخدمات
                 </Link>
               </li>
               <li>

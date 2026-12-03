@@ -33,6 +33,7 @@ function computeBadges(count: number, total: number): string[] {
 export async function createDonation(data: {
   amount: number;
   type?: string;
+  serviceId?: string;
   paymentMethod?: string;
   donorName?: string;
   donorEmail?: string;
@@ -44,6 +45,13 @@ export async function createDonation(data: {
   const amount = Number(data.amount);
   if (!amount || amount < 1) throw new ValidationError("الحد الأدنى للتبرع ريال واحد");
   if (amount > 1000000) throw new ValidationError("المبلغ لا يتجاوز مليون ريال");
+
+  const linkedService = await validateDonationTarget({
+    amount,
+    serviceId: data.serviceId,
+    type: data.type,
+    campaignId: data.campaignId,
+  });
 
   const pointsEarned = Math.floor(amount * 10);
   const certificateId = randomBytes(8).toString("hex").toUpperCase();
@@ -63,6 +71,14 @@ export async function createDonation(data: {
     certificateId,
     receiptId,
   };
+  if (linkedService) {
+    donationData.serviceId = linkedService._id;
+    donationData.serviceKey = linkedService.key || linkedService.slug;
+    donationData.serviceTitleSnapshot = linkedService.title;
+    donationData.serviceSlugSnapshot = linkedService.slug;
+    // Keep the existing report field readable, but never rewrite this snapshot.
+    donationData.type = linkedService.slug || data.type;
+  }
 
   if (data.userId && mongoose.Types.ObjectId.isValid(data.userId)) {
     donationData.userId = new mongoose.Types.ObjectId(data.userId);
@@ -75,6 +91,53 @@ export async function createDonation(data: {
 
   const donation = await DonationModel.create(donationData);
   return donation;
+}
+
+export async function validateDonationTarget(data: {
+  amount: number;
+  type?: string;
+  serviceId?: string;
+  campaignId?: string;
+}): Promise<any | null> {
+  let linkedService: any = null;
+  const serviceCollection = db.collection("services");
+  const serviceStatusFilter = {
+    $or: [
+      { status: "published" },
+      { status: { $exists: false }, isActive: true },
+    ],
+  };
+  if (data.serviceId) {
+    if (!ObjectId.isValid(data.serviceId)) throw new ValidationError("الخدمة المحددة غير صالحة");
+    linkedService = await serviceCollection.findOne({
+      _id: new ObjectId(data.serviceId),
+      ...serviceStatusFilter,
+    });
+    if (!linkedService) throw new ValidationError("هذه الخدمة غير متاحة للتبرع حالياً");
+  } else if (data.type && data.type !== "general") {
+    linkedService = await serviceCollection.findOne({
+      $and: [
+        serviceStatusFilter,
+        { $or: [{ slug: data.type }, { key: data.type }, { aliases: data.type }] },
+      ],
+    });
+  }
+
+  if (linkedService) {
+    const minAmount = Math.max(1, Number(linkedService.minAmount) || 1);
+    const maxAmount = Math.min(1_000_000, Number(linkedService.maxAmount) || 1_000_000);
+    if (amount < minAmount || amount > maxAmount) {
+      throw new ValidationError(`مبلغ التبرع يجب أن يكون بين ${minAmount} و${maxAmount} ريال`);
+    }
+  } else if (data.campaignId && mongoose.Types.ObjectId.isValid(data.campaignId)) {
+    const campaign = await CampaignModel.findById(data.campaignId);
+    if (!campaign || campaign.status !== "active") {
+      throw new ValidationError("هذه الحملة غير متاحة للتبرع حالياً");
+    }
+  } else if (data.type && data.type !== "general") {
+    throw new ValidationError("هذه الخدمة غير متاحة للتبرع حالياً");
+  }
+  return linkedService;
 }
 
 export async function confirmDonation(donationId: string, ref?: string): Promise<IDonation> {

@@ -20,6 +20,7 @@ import { useState, useRef, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import { useSEO } from "@/hooks/use-seo";
+import { getServiceIcon, getServiceTheme, type ManagedService } from "@/lib/serviceCatalog";
 
 const SERVICES_DETAILS: Record<string, any> = {
   umrah: {
@@ -170,108 +171,56 @@ const SERVICES_DETAILS: Record<string, any> = {
 
 function buildWhatsappMessage(service: any, slug: string, siteUrl: string) {
   const url = `${siteUrl}/services/${slug}`;
-  const donateUrl = `${siteUrl}/donate?type=${slug}`;
-
-  const msgs: Record<string, string> = {
-    umrah: `🕋✨ *تبرع لكفالة معتمر* ✨🕋
-
-"الْعُمْرَةُ إِلَى الْعُمْرَةِ كَفَّارَةٌ لِمَا بَيْنَهُمَا" 🤍
-
-كفالة معتمر تعني أنك تفتح له باب بيت الله وهو يدعو لك بظهر الغيب 💜
-
-📌 *طريقة التبرع السريع:*
-🏦 مصرف الراجحي
-🔢 SA3080 00058960801956793
-
-🔗 أو عبر الموقع:
-${donateUrl}
-
-🤝 *جمعية طويق للخدمات الإنسانية*
-رقم السجل: 1000820300 | ترخيص: 6573
-
-شارك البوستر مع أهلك وأصدقاؤك وكن سبباً في خير كثير 🌿`,
-
-    hajj: `🕋✨ *تبرع لكفالة حاج* ✨🕋
-
-"الحَجُّ الْمَبْرُورُ لَيْسَ لَهُ جَزَاءٌ إِلَّا الْجَنَّةُ" 🤍
-
-كفالة حاج تعني أنك تفتح له باب الجنة وهو يدعو لك بظهر الغيب 💚
-
-📌 *طريقة التبرع السريع:*
-🏦 مصرف الراجحي
-🔢 SA3080 00058960801956793
-
-🔗 أو عبر الموقع:
-${donateUrl}
-
-🤝 *جمعية طويق للخدمات الإنسانية*
-رقم السجل: 1000820300 | ترخيص: 6573
-
-شارك البوستر مع أهلك وأصدقاؤك وكن سبباً في خير كثير 🌿`,
-
-    families: `👨‍👩‍👧‍👦💙 *كفالة أسر أرامل ومطلقات* 💙👨‍👩‍👧‍👦
-
-"الساعي على الأرملة والمسكين كالمجاهد في سبيل الله" 💙
-
-أسرة كاملة تنتظر يدك الكريمة — تبرعك صدقة جارية ونور في الحياة ✨
-
-📌 *التبرع السريع:*
-🏦 بنك البلاد
-🔢 SA6930 4001080958103900018
-
-🔗 أو عبر الموقع:
-${donateUrl}
-
-🤝 *جمعية طويق للخدمات الإنسانية*
-رقم السجل: 1000820300 | ترخيص: 6573
-
-أدفع بأمان عبر بوابتنا الإلكترونية 💳`,
-
-    orphan: `🤲💛 *كفالة يتيم — أعلى درجات العطاء* 💛🤲
-
-قال ﷺ: "أنا وكافل اليتيم في الجنة كهاتين 🤞" 
-
-صدقتك الجارية.. بوابةٌ لمستقبل مُشرق 🌟
-كفالة يتيم تجمعك بالنبي ﷺ في الجنة 💛
-
-📌 *التبرع السريع:*
-🏦 بنك البلاد (BANK ALBILAD)
-🔢 SA2315 0009991461280000007
-
-🔗 أو عبر الموقع:
-${donateUrl}
-
-🤝 *جمعية طويق للخدمات الإنسانية*
-رقم السجل: 1000820300 | ترخيص: 6573
-
-لأن الإنسان أثمن — معًا لكفالة ورعاية يتيم 💛`,
-
-    relief: `🌿💜 *تفريج كربة — عطاء يدوم* 💜🌿
-
-قال ﷺ: "من نفَّس عن مؤمن كربةً من كُرَب الدنيا، نفَّس الله عنه كربةً من كُرَب يوم القيامة" 🤍
-
-أثرك يمتد... حين تفرج كربةً أسرة في ضائقة ✨
-
-📌 *التبرع السريع:*
-🏦 مصرف الراجحي
-🔢 SA3080 00058960801956793
-
-🔗 أو عبر الموقع:
-${donateUrl}
-
-🤝 *جمعية طويق للخدمات الإنسانية*
-رقم السجل: 1000820300 | ترخيص: 6573
-
-شارك لتعم الفائدة — لمسة عطاء منك تملأ دنياه بالابتسامة 🌱`,
-  };
-
-  return msgs[slug] || `ساهم في ${service.title} - جمعية طويق\n${url}`;
+  const bank = service.bank?.iban ? `\n\n🏦 ${service.bank.name || "تحويل بنكي"}\n${service.bank.iban}` : "";
+  return `ساهم في ${service.title} — جمعية طويق للخدمات الإنسانية${bank}\n\n${url}`;
 }
 
 export default function ServiceDetail() {
   const params = useParams();
   const slug = params.slug as string;
-  const service = SERVICES_DETAILS[slug];
+  const { data: catalogService, isLoading: serviceLoading } = useQuery<ManagedService>({
+    queryKey: ["/api/services", slug],
+    queryFn: async () => {
+      const response = await fetch(`/api/services/${encodeURIComponent(slug)}`);
+      if (!response.ok) throw new Error("الخدمة غير موجودة أو غير منشورة");
+      return response.json();
+    },
+    retry: false,
+  });
+  const legacy = SERVICES_DETAILS[slug];
+  const theme = getServiceTheme(catalogService?.theme);
+  const service = catalogService ? {
+    ...legacy,
+    title: catalogService.title,
+    titlePromo: catalogService.title,
+    icon: getServiceIcon(catalogService.icon),
+    color: theme.card,
+    gradientFrom: theme.gradient.split(" ")[0],
+    gradientTo: theme.gradient.split(" ")[1] || "to-emerald-500",
+    bgGradient: theme.gradient,
+    poster: catalogService.imageUrl || catalogService.image || legacy?.poster || "/images/og-banner1.png",
+    hadith: catalogService.quote || "",
+    hadithPromo: catalogService.quote || "",
+    seoDescription: catalogService.shortDescription || catalogService.description,
+    description: catalogService.description,
+    amounts: catalogService.amounts,
+    stats: {
+      beneficiaries: legacy?.stats?.beneficiaries || 0,
+      projects: legacy?.stats?.projects || 0,
+      targetAmount: catalogService.targetAmount || 0,
+      currentAmount: catalogService.currentAmount || 0,
+    },
+    impacts: catalogService.amounts.map((amount) => ({
+      amount,
+      description: legacy?.impacts?.find((impact: any) => impact.amount === amount)?.description || `مساهمة في ${catalogService.title}`,
+    })),
+    bank: {
+      name: catalogService.bankName || "",
+      iban: catalogService.bankIban || "",
+      display: catalogService.bankIban || "",
+      logo: "🏦",
+    },
+  } : null;
   const { toast } = useToast();
   const [scrollY, setScrollY] = useState(0);
   useEffect(() => {
@@ -333,6 +282,10 @@ export default function ServiceDetail() {
     refetchOnWindowFocus: true,
     refetchInterval: 30_000,
   });
+
+  if (serviceLoading) {
+    return <div className="min-h-screen flex items-center justify-center" dir="rtl">جاري تحميل الخدمة…</div>;
+  }
 
   if (!service) {
     return (
@@ -436,6 +389,7 @@ export default function ServiceDetail() {
         body: JSON.stringify({
           amount: finalAmount,
           type: slug,
+          serviceId: catalogService?.id,
           donorName: donorName || "فاعل خير",
           donorPhone,
           paymentMethod: "online",
@@ -466,6 +420,7 @@ export default function ServiceDetail() {
       const formData = new FormData();
       formData.append("amount", String(finalAmount));
       formData.append("type", slug);
+      if (catalogService?.id) formData.append("serviceId", catalogService.id);
       formData.append("donorName", donorName || "فاعل خير");
       formData.append("donorPhone", donorPhone);
       formData.append("donorEmail", donorEmail);

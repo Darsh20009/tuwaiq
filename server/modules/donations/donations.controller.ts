@@ -13,7 +13,7 @@ export async function createDonation(req: Request, res: Response): Promise<void>
   try {
     const currentUser = (req as any).currentUser;
     const userId = currentUser?.userId;
-    const { gateway, amount, donorName, donorEmail, donorPhone, type, campaignId } = req.body;
+    const { gateway, amount, donorName, donorEmail, donorPhone, type, campaignId, serviceId } = req.body;
 
     // If a payment gateway is specified, delegate to the payments service
     if (gateway === "rajhi") {
@@ -24,6 +24,7 @@ export async function createDonation(req: Request, res: Response): Promise<void>
         donorEmail: donorEmail || "",
         donorPhone: donorPhone || "",
         donationType: type || "general",
+        serviceId,
         userId,
         campaignId,
       });
@@ -45,6 +46,7 @@ export async function createDonation(req: Request, res: Response): Promise<void>
         donorEmail: donorEmail || "",
         donorPhone: donorPhone || "",
         donationType: type || "general",
+        serviceId,
         bankTransferPhoto: req.body.bankTransferPhoto,
         userId,
         campaignId,

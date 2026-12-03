@@ -10,7 +10,7 @@ import passport from "passport";
 import { Strategy as LocalStrategy } from "passport-local";
 import { Strategy as GoogleStrategy } from "passport-google-oauth20";
 import AppleStrategy from "passport-apple";
-import { scrypt, randomBytes, timingSafeEqual } from "crypto";
+import { scrypt, randomBytes, timingSafeEqual, randomUUID } from "crypto";
 import { promisify } from "util";
 import MemoryStore from "memorystore";
 import { ObjectId } from "mongodb";
@@ -36,7 +36,7 @@ import fs from "fs";
 import { sendEmail, emailTemplates, setMailDb } from "./mail";
 import { generateCertificatePDF, generateInvoicePDF } from "./pdf";
 import { initiateRajhiPayment, verifyRajhiCallback } from "./rajhi";
-import { updateDonationStatus as confirmDonationStatus } from "./modules/donations/donations.service";
+import { updateDonationStatus as confirmDonationStatus, validateDonationTarget } from "./modules/donations/donations.service";
 import { fireNotifyAdmins } from "./core/notifications";
 import {
   mongoUploadStorage,
@@ -48,6 +48,7 @@ import {
 } from "./core/uploadStorage";
 import { getPublicBaseUrl } from "./core/publicUrl";
 import { pickPublicSettings } from "./core/publicSettings";
+import { LEGACY_SERVICE_DEFAULTS, serviceInputSchema } from "@shared/service-catalog";
 
 // Simple in-memory rate limiter for sensitive endpoints
 const resetRateLimits = new Map<string, { count: number; resetAt: number }>();
@@ -876,13 +877,21 @@ export async function registerRoutes(
   // ==================== BANK TRANSFER ROUTES ====================
   app.post("/api/bank-transfers", upload.single("file"), async (req, res) => {
     try {
-      const { amount, type, bankName, transferDate, donorName, donorPhone, donorEmail } = req.body;
+      const { amount, type, serviceId, bankName, transferDate, donorName, donorPhone, donorEmail } = req.body;
+      const linkedService = await validateDonationTarget({
+        amount: Number(amount),
+        type: String(type || "general"),
+        serviceId: serviceId ? String(serviceId) : undefined,
+      });
       const receiptImage = req.file ? `/uploads/${req.file.filename}` : req.body.receiptImage;
       
       const transfer = await db.collection("bank_transfers").insertOne({
         amount,
-        type,
-        bankName,
+        type: linkedService?.slug || type,
+        serviceId: linkedService?._id,
+        serviceKey: linkedService?.key,
+        serviceTitleSnapshot: linkedService?.title,
+        bankName: bankName || linkedService?.bankName,
         transferDate,
         receiptImage,
         donorName,
@@ -1920,58 +1929,250 @@ export async function registerRoutes(
     }
   });
 
-  // ==================== SERVICES/PROGRAMS ====================
-  app.get("/api/services", async (req, res) => {
+  // ==================== SERVICE CATALOG ====================
+  const servicesCollection = db.collection("services");
+  const serviceRevisions = db.collection("service_revisions");
+  const servicePublicFilter = {
+    $or: [
+      { status: "published" },
+      { status: { $exists: false }, isActive: true },
+    ],
+  };
+  const serviceDTO = (service: any, currentAmount?: number) => ({
+    ...service,
+    id: service._id?.toString?.() || String(service.id || ""),
+    status: service.status || (service.isActive === false ? "hidden" : "published"),
+    shortDescription: service.shortDescription || service.description || "",
+    imageUrl: service.imageUrl || service.image || "",
+    amounts: Array.isArray(service.amounts) && service.amounts.length ? service.amounts : [15, 50, 100, 200, 500],
+    icon: service.icon || "heart",
+    theme: service.theme || "emerald",
+    currentAmount: Math.max(Number(service.currentAmount) || 0, Number(currentAmount) || 0),
+  });
+  const getServiceDonationsTotal = async (service: any) => {
+    const refs = [service.slug, service.key, ...(Array.isArray(service.aliases) ? service.aliases : [])].filter(Boolean);
+    const totals = await donationsCollection.aggregate([
+      {
+        $match: {
+          status: { $in: ["success", "confirmed"] },
+          isDeleted: { $ne: true },
+          $or: [
+            { serviceId: service._id },
+            { serviceKey: service.key },
+            { type: { $in: refs } },
+          ],
+        },
+      },
+      { $group: { _id: null, total: { $sum: { $convert: { input: "$amount", to: "double", onError: 0, onNull: 0 } } } } },
+    ]).toArray();
+    return Number(totals[0]?.total || 0);
+  };
+  const saveServiceRevision = async (service: any, actorId: string, reason: string) => {
+    await serviceRevisions.insertOne({
+      serviceId: service._id,
+      serviceKey: service.key,
+      snapshot: Object.fromEntries(Object.entries(service).filter(([key]) => key !== "_id")),
+      actorId,
+      reason,
+      createdAt: new Date(),
+    });
+  };
+  const parseServiceBody = (body: unknown) => {
+    const parsed = serviceInputSchema.safeParse(body);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      throw new Error(issue ? `${issue.path.join(".")}: ${issue.message}` : "بيانات الخدمة غير صالحة");
+    }
+    return parsed.data;
+  };
+
+  app.get("/api/services", async (_req, res) => {
     try {
-      const services = await db.collection("services").find({ isActive: true }).toArray();
-      res.json(services.map((s: any) => ({ ...s, id: s._id.toString() })));
+      const services = await servicesCollection.find(servicePublicFilter).sort({ sortOrder: 1, createdAt: 1 }).toArray();
+      const items = await Promise.all(services.map(async (service: any) =>
+        serviceDTO(service, await getServiceDonationsTotal(service))));
+      res.setHeader("Cache-Control", "public, max-age=30, stale-while-revalidate=60");
+      res.json(items);
     } catch (err) {
-      res.status(500).json({ message: "خطأ في جلب الخدمات" });
+      console.error("[services] public list failed", err);
+      res.status(500).json({ message: "تعذر جلب الخدمات" });
     }
   });
 
   app.get("/api/services/:slug", async (req, res) => {
     try {
-      const service = await db.collection("services").findOne({ slug: req.params.slug });
-      if (!service) return res.status(404).json({ message: "الخدمة غير موجودة" });
-      res.json({ ...service, id: service._id.toString() });
-    } catch (err) {
-      res.status(500).json({ message: "خطأ في جلب الخدمة" });
-    }
-  });
-
-  app.post("/api/services", requireRole("admin", "editor"), async (req, res) => {
-    try {
-      const { title, titleEn, slug, description, descriptionEn, icon, image, targetAmount, currentAmount, isActive } = req.body;
-      const result = await db.collection("services").insertOne({
-        title,
-        titleEn,
-        slug,
-        description,
-        descriptionEn,
-        icon,
-        image,
-        targetAmount: targetAmount || 0,
-        currentAmount: currentAmount || 0,
-        isActive: isActive !== false,
-        createdAt: new Date()
+      const service = await servicesCollection.findOne({
+        ...servicePublicFilter,
+        $and: [
+          servicePublicFilter,
+          { $or: [{ slug: req.params.slug }, { aliases: req.params.slug }] },
+        ],
       });
-      res.status(201).json({ id: result.insertedId });
+      if (!service) return res.status(404).json({ message: "الخدمة غير موجودة أو غير منشورة" });
+      res.json(serviceDTO(service, await getServiceDonationsTotal(service)));
     } catch (err) {
-      res.status(500).json({ message: "خطأ في إنشاء الخدمة" });
+      console.error("[services] public detail failed", err);
+      res.status(500).json({ message: "تعذر جلب الخدمة" });
     }
   });
 
-  app.put("/api/services/:id", requireRole("admin", "editor"), async (req, res) => {
+  app.get("/api/admin/services", requireRole("admin", "manager", "editor"), async (_req, res) => {
     try {
-      const { title, titleEn, slug, description, descriptionEn, icon, image, targetAmount, currentAmount, isActive } = req.body;
-      await db.collection("services").updateOne(
-        { _id: new ObjectId(String(req.params.id)) },
-        { $set: { title, titleEn, slug, description, descriptionEn, icon, image, targetAmount, currentAmount, isActive, updatedAt: new Date() } }
-      );
+      const services = await servicesCollection.find({}).sort({ sortOrder: 1, createdAt: 1 }).toArray();
+      res.json(services.map((service: any) => serviceDTO(service)));
+    } catch (err) {
+      console.error("[services] admin list failed", err);
+      res.status(500).json({ message: "تعذر جلب الخدمات" });
+    }
+  });
+
+  app.post("/api/admin/services/import-defaults", requireRole("admin", "manager"), async (req, res) => {
+    try {
+      const imported: string[] = [];
+      const skipped: string[] = [];
+      for (const data of LEGACY_SERVICE_DEFAULTS) {
+        const existing = await servicesCollection.findOne({ $or: [{ slug: data.slug }, { key: data.slug }] });
+        if (existing) {
+          skipped.push(data.slug);
+          continue;
+        }
+        await servicesCollection.insertOne({
+          ...data,
+          key: `svc_${randomUUID().replace(/-/g, "")}`,
+          isActive: data.status === "published",
+          aliases: [],
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        });
+        imported.push(data.slug);
+      }
+      invalidateCache("services");
+      res.json({ imported, skipped });
+    } catch (err) {
+      console.error("[services] defaults import failed", err);
+      res.status(500).json({ message: "تعذر استيراد الخدمات الحالية" });
+    }
+  });
+
+  app.post("/api/admin/services", requireRole("admin", "manager", "editor"), async (req, res) => {
+    try {
+      const data = parseServiceBody(req.body);
+      const duplicate = await servicesCollection.findOne({ slug: data.slug });
+      if (duplicate) return res.status(409).json({ message: "هذا الرابط مستخدم لخدمة أخرى" });
+      const now = new Date();
+      const service = {
+        ...data,
+        key: `svc_${randomUUID().replace(/-/g, "")}`,
+        aliases: [],
+        isActive: data.status === "published",
+        currentAmount: 0,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const result = await servicesCollection.insertOne(service);
+      await saveServiceRevision({ ...service, _id: result.insertedId }, String((req.user as any)?.id || ""), "created");
+      invalidateCache("services");
+      res.status(201).json({ ...service, id: result.insertedId.toString() });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "تعذر إنشاء الخدمة";
+      res.status(400).json({ message });
+    }
+  });
+
+  app.put("/api/admin/services/:id", requireRole("admin", "manager", "editor"), async (req, res) => {
+    try {
+      if (!ObjectId.isValid(req.params.id)) return res.status(400).json({ message: "معرّف الخدمة غير صالح" });
+      const id = new ObjectId(req.params.id);
+      const existing = await servicesCollection.findOne({ _id: id });
+      if (!existing) return res.status(404).json({ message: "الخدمة غير موجودة" });
+      const data = parseServiceBody(req.body);
+      const duplicate = await servicesCollection.findOne({ slug: data.slug, _id: { $ne: id } });
+      if (duplicate) return res.status(409).json({ message: "هذا الرابط مستخدم لخدمة أخرى" });
+
+      await saveServiceRevision(existing, String((req.user as any)?.id || ""), "before-update");
+      const aliases = Array.isArray(existing.aliases) ? existing.aliases : [];
+      if (existing.slug && existing.slug !== data.slug && !aliases.includes(existing.slug)) aliases.push(existing.slug);
+      const next = {
+        ...data,
+        key: existing.key || `svc_${randomUUID().replace(/-/g, "")}`,
+        aliases,
+        isActive: data.status === "published",
+        updatedAt: new Date(),
+      };
+      await servicesCollection.updateOne({ _id: id }, { $set: next });
+      invalidateCache("services");
+      res.json({ ...next, id: id.toString() });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "تعذر تحديث الخدمة";
+      res.status(400).json({ message });
+    }
+  });
+
+  app.get("/api/admin/services/:id/revisions", requireRole("admin", "manager", "editor"), async (req, res) => {
+    try {
+      if (!ObjectId.isValid(req.params.id)) return res.status(400).json({ message: "معرّف الخدمة غير صالح" });
+      const revisions = await serviceRevisions.find({ serviceId: new ObjectId(req.params.id) })
+        .sort({ createdAt: -1 }).limit(25).toArray();
+      res.json(revisions.map((revision: any) => ({
+        id: revision._id.toString(),
+        reason: revision.reason,
+        createdAt: revision.createdAt,
+        snapshot: revision.snapshot,
+      })));
+    } catch (err) {
+      res.status(500).json({ message: "تعذر جلب سجل التعديلات" });
+    }
+  });
+
+  app.post("/api/admin/services/:id/restore/:revisionId", requireRole("admin", "manager"), async (req, res) => {
+    try {
+      if (!ObjectId.isValid(req.params.id) || !ObjectId.isValid(req.params.revisionId)) {
+        return res.status(400).json({ message: "معرّف السجل غير صالح" });
+      }
+      const id = new ObjectId(req.params.id);
+      const current = await servicesCollection.findOne({ _id: id });
+      const revision = await serviceRevisions.findOne({
+        _id: new ObjectId(req.params.revisionId),
+        serviceId: id,
+      });
+      if (!current || !revision?.snapshot) return res.status(404).json({ message: "السجل غير موجود" });
+      await saveServiceRevision(current, String((req.user as any)?.id || ""), "before-restore");
+      const restored = { ...revision.snapshot, key: current.key, updatedAt: new Date() } as any;
+      delete restored._id;
+      await servicesCollection.updateOne({ _id: id }, { $set: restored });
+      invalidateCache("services");
       res.json({ success: true });
     } catch (err) {
-      res.status(500).json({ message: "خطأ في تحديث الخدمة" });
+      res.status(500).json({ message: "تعذر استعادة النسخة" });
+    }
+  });
+
+  app.delete("/api/admin/services/:id", requireRole("admin", "manager"), async (req, res) => {
+    try {
+      if (!ObjectId.isValid(req.params.id)) return res.status(400).json({ message: "معرّف الخدمة غير صالح" });
+      const id = new ObjectId(req.params.id);
+      const service = await servicesCollection.findOne({ _id: id });
+      if (!service) return res.status(404).json({ message: "الخدمة غير موجودة" });
+      const refs = [service.slug, service.key, ...(Array.isArray(service.aliases) ? service.aliases : [])].filter(Boolean);
+      const linkedDonations = await donationsCollection.countDocuments({
+        $or: [
+          { serviceId: id },
+          { serviceKey: service.key },
+          { type: { $in: refs } },
+        ],
+      });
+      if (linkedDonations > 0) {
+        return res.status(409).json({
+          message: `لا يمكن حذف الخدمة لارتباطها بـ ${linkedDonations} تبرعاً. أخفها أو أرشفها لحفظ السجلات.`,
+          linkedDonations,
+        });
+      }
+      await saveServiceRevision(service, String((req.user as any)?.id || ""), "before-delete");
+      await servicesCollection.deleteOne({ _id: id });
+      invalidateCache("services");
+      res.json({ success: true });
+    } catch (err) {
+      res.status(500).json({ message: "تعذر حذف الخدمة" });
     }
   });
 

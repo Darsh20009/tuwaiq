@@ -4,6 +4,10 @@ export interface IDonation extends Document {
   donorId?: mongoose.Types.ObjectId;
   userId?: mongoose.Types.ObjectId;
   campaignId?: mongoose.Types.ObjectId;
+  serviceId?: mongoose.Types.ObjectId;
+  serviceKey?: string;
+  serviceTitleSnapshot?: string;
+  serviceSlugSnapshot?: string;
   amount: number;
   currency: string;
   paymentMethod?: "bank_transfer" | "rajhi" | "cash" | "online";
@@ -29,6 +33,10 @@ const DonationSchema = new Schema<IDonation>(
     donorId: { type: Schema.Types.ObjectId, ref: "User" },
     userId: { type: Schema.Types.ObjectId, ref: "User" },
     campaignId: { type: Schema.Types.ObjectId, ref: "Campaign" },
+    serviceId: { type: Schema.Types.ObjectId, ref: "Service" },
+    serviceKey: { type: String },
+    serviceTitleSnapshot: { type: String },
+    serviceSlugSnapshot: { type: String },
     amount: { type: Number, required: true, min: 1, max: 1000000 },
     currency: { type: String, default: "SAR" },
     paymentMethod: {
@@ -62,6 +70,7 @@ const DonationSchema = new Schema<IDonation>(
 
 DonationSchema.index({ userId: 1 });
 DonationSchema.index({ campaignId: 1 });
+DonationSchema.index({ serviceId: 1 });
 DonationSchema.index({ status: 1 });
 DonationSchema.index({ createdAt: -1 });
 DonationSchema.index({ geideaRef: 1 }, { sparse: true });

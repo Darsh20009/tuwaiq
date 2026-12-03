@@ -20,6 +20,7 @@ import AdminDonations from "@/pages/admin/AdminDonations";
 import AdminTransfers from "@/pages/admin/AdminTransfers";
 import AdminNews from "@/pages/admin/AdminNews";
 import AdminCampaigns from "@/pages/admin/AdminCampaigns";
+import AdminServices from "@/pages/admin/AdminServices";
 import AdminJobs from "@/pages/admin/AdminJobs";
 import AdminApplications from "@/pages/admin/AdminApplications";
 import PaymentResult from "@/pages/PaymentResult";
@@ -307,6 +308,9 @@ function Router() {
       </Route>
       <Route path="/admin/campaigns">
         <AdminLayout><AdminCampaigns /></AdminLayout>
+      </Route>
+      <Route path="/admin/services">
+        <AdminLayout><AdminServices /></AdminLayout>
       </Route>
       <Route path="/admin/donations">
         <AdminLayout><AdminDonations /></AdminLayout>

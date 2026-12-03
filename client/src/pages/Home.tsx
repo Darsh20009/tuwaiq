@@ -25,6 +25,7 @@ import { WhatsAppButton } from "@/components/WhatsAppButton";
 import { useSEO } from "@/hooks/use-seo";
 import { useAuth } from "@/hooks/use-auth";
 import { SiApple } from "react-icons/si";
+import { getServiceIcon, getServiceTheme, type ManagedService } from "@/lib/serviceCatalog";
 
 type Slide = {
   mediaType: "image" | "video";
@@ -357,36 +358,14 @@ function HeroSection() {
 }
 
 function ServicesSection() {
-  const services = [
-    {
-      title: "كفالة عمرة", icon: Globe2, slug: "umrah",
-      desc: "اكفل معتمراً ليؤدي عمرته ويدعو لك", hadith: "العمرة إلى العمرة كفارة لما بينهما",
-      gradient: "from-emerald-600 to-teal-500",
-      image: "/images/service-umrah.png",
-      stat: "320+ مستفيد", accent: "hsl(152 42% 28%)",
+  const { data: services = [] } = useQuery<ManagedService[]>({
+    queryKey: ["/api/services"],
+    queryFn: async () => {
+      const response = await fetch("/api/services");
+      return response.ok ? response.json() : [];
     },
-    {
-      title: "كفالة أسر أرامل ومطلقات", icon: HomeIcon, slug: "families",
-      desc: "أعن أسرة لتعيش بكرامة وأمان", hadith: "الساعي على الأرملة كالمجاهد في سبيل الله",
-      gradient: "from-sky-600 to-blue-500",
-      image: "/images/service-families.png",
-      stat: "850+ مستفيد", accent: "#0284c7",
-    },
-    {
-      title: "كفالة يتيم", icon: Baby, slug: "orphan",
-      desc: "كن قريباً من النبي ﷺ في الجنة", hadith: "أنا وكافل اليتيم كهاتين في الجنة",
-      gradient: "from-amber-500 to-orange-500",
-      image: "/images/service-orphan.png",
-      stat: "1,200+ مستفيد", accent: "#d97706",
-    },
-    {
-      title: "تفريج كربة", icon: HandHeart, slug: "relief",
-      desc: "فرّج كربة وينفّس الله عنك يوم القيامة", hadith: "من نفّس عن مؤمن كربة نفّس الله عنه كربة",
-      gradient: "from-violet-600 to-purple-500",
-      image: "/images/service-relief.png",
-      stat: "2,100+ مستفيد", accent: "#7c3aed",
-    },
-  ];
+    staleTime: 30_000,
+  });
 
   return (
     <section className="py-16" style={{ backgroundColor: "hsl(35 28% 97%)" }} dir="rtl">
@@ -406,7 +385,11 @@ function ServicesSection() {
         </div>
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 md:gap-5">
-          {services.map((s, i) => (
+          {services.slice(0, 4).map((s, i) => {
+            const Icon = getServiceIcon(s.icon);
+            const theme = getServiceTheme(s.theme);
+            const image = s.imageUrl || s.image || "/images/og-banner1.png";
+            return (
             <motion.div
               key={s.slug}
               initial={{ opacity: 0, y: 24 }}
@@ -421,24 +404,24 @@ function ServicesSection() {
                   data-testid={`card-service-${s.slug}`}
                 >
                   {/* Image header */}
-                  <div className={`relative h-36 overflow-hidden bg-gradient-to-br ${s.gradient}`}>
+                  <div className={`relative h-36 overflow-hidden bg-gradient-to-br ${theme.gradient}`}>
                     <img
-                      src={s.image}
+                      src={image}
                       alt={s.title}
                       className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
                       loading="lazy"
                     />
-                    <div className={`absolute inset-0 bg-gradient-to-t ${s.gradient} opacity-75`} />
+                    <div className={`absolute inset-0 bg-gradient-to-t ${theme.gradient} opacity-75`} />
                     <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/10 to-transparent" />
                     {/* Icon badge */}
                     <div
                       className="absolute top-3 right-3 w-9 h-9 bg-white/20 backdrop-blur-sm rounded-xl flex items-center justify-center border border-white/30 shadow"
                     >
-                      <s.icon className="w-5 h-5 text-white" />
+                      <Icon className="w-5 h-5 text-white" />
                     </div>
                     {/* Stat badge */}
                     <div className="absolute top-3 left-3 bg-black/30 backdrop-blur-sm rounded-full px-2 py-0.5 border border-white/20">
-                      <span className="text-white text-[10px] font-bold">{s.stat}</span>
+                      <span className="text-white text-[10px] font-bold">{Number(s.currentAmount || 0).toLocaleString("ar-SA")} ر.س</span>
                     </div>
                     {/* Title on image */}
                     <div className="absolute bottom-0 inset-x-0 p-3">
@@ -449,11 +432,11 @@ function ServicesSection() {
                   <div className="p-3 flex-1 flex flex-col">
                     <div className="flex items-start gap-1.5 bg-amber-50 rounded-lg p-2 mb-2.5 border border-amber-100">
                       <Quote className="w-3 h-3 text-amber-500 shrink-0 mt-0.5" />
-                      <p className="text-[10px] text-amber-700 font-medium leading-relaxed italic line-clamp-2">{s.hadith}</p>
+                      <p className="text-[10px] text-amber-700 font-medium leading-relaxed italic line-clamp-2">{s.quote || "ساهم في الأثر وكن سبباً في الخير."}</p>
                     </div>
-                    <p className="text-[11px] leading-relaxed flex-1" style={{ color: "hsl(215 15% 45%)" }}>{s.desc}</p>
+                    <p className="text-[11px] leading-relaxed flex-1" style={{ color: "hsl(215 15% 45%)" }}>{s.shortDescription || s.description}</p>
                     <div className="flex items-center justify-end mt-2.5 pt-2 border-t border-gray-50">
-                      <span className="text-[11px] font-black flex items-center gap-0.5" style={{ color: s.accent }}>
+                      <span className="text-[11px] font-black flex items-center gap-0.5" style={{ color: theme.accent }}>
                         تبرع الآن ←
                       </span>
                     </div>
@@ -461,7 +444,8 @@ function ServicesSection() {
                 </div>
               </Link>
             </motion.div>
-          ))}
+            );
+          })}
         </div>
       </div>
     </section>

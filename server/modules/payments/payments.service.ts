@@ -25,6 +25,7 @@ export async function initiateRajhi(params: {
   donorEmail: string;
   donorPhone: string;
   donationType: string;
+  serviceId?: string;
   userId?: string;
   campaignId?: string;
 }): Promise<{ redirectUrl: string; donationId: string }> {
@@ -40,6 +41,7 @@ export async function initiateRajhi(params: {
   const donation = await createDonation({
     amount: params.amount,
     type: params.donationType,
+    serviceId: params.serviceId,
     paymentMethod: "rajhi",
     donorName: params.donorName,
     donorEmail: params.donorEmail,
@@ -163,6 +165,7 @@ export async function initiateBankTransfer(params: {
   donorEmail?: string;
   donorPhone?: string;
   donationType: string;
+  serviceId?: string;
   bankTransferPhoto?: string;
   userId?: string;
   campaignId?: string;
@@ -170,6 +173,7 @@ export async function initiateBankTransfer(params: {
   const donation = await createDonation({
     amount: params.amount,
     type: params.donationType,
+    serviceId: params.serviceId,
     paymentMethod: "bank_transfer",
     donorName: params.donorName,
     donorEmail: params.donorEmail,
