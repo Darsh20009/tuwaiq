@@ -1,14 +1,10 @@
 ---
-name: Hajj → Umrah replacement & admin kafala toggles
-description: Where the umrah/hajj chapter swap lives and how admin controls it
+name: Admin-controlled services and sponsorships
+description: User requirement to manage and replace public services without code changes
 ---
 
-**Files changed:**
-- `client/src/components/SiteBookSection.tsx` — umrah chapter, cost 3000 SAR, icon, labels
-- `client/src/components/QuickDonateStrip.tsx` — umrah quick amounts (max 3000)
-- `client/src/pages/admin/AdminSettings.tsx` — adds umrahEnabled/umrahCost/hajjEnabled/hajjCost controls (rendered in "إعدادات الكفالات" card)
-- `server/modules/donations/donations.controller.ts` — getUmrahStats reads cost from MongoDB settings collection
+The user wants to add, edit, hide, remove from public display, and replace services such as Hajj sponsorship through the admin panel without programming. This supersedes treating Hajj versus Umrah as a permanent hardcoded choice.
 
-**Why:** User wants umrah shown publicly; hajj hidden but controllable from admin panel.
+**Why:** The user explicitly asked to control site details and services from the admin panel without needing code changes.
 
-**How to apply:** Admin can re-enable hajj by toggling `hajjEnabled` in settings and adding a new chapter entry back in SiteBookSection.
+**How to apply:** Scope future service management around configurable services rather than a fixed list of sponsorship types. This records the requested product direction, not a claim that the customization feature has already been implemented.
