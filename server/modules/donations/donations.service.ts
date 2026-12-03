@@ -116,16 +116,14 @@ export async function confirmDonation(donationId: string, ref?: string): Promise
 }
 
 export async function updateDonationStatus(filter: Record<string, any>, status: string): Promise<IDonation | null> {
-  const donation = await DonationModel.findOne(filter);
-  if (!donation) return null;
-
-  // Guard: don't double-confirm an already confirmed donation
-  if (status === "confirmed" && (donation as any).status === "confirmed") {
-    console.log("[Donations] Already confirmed, skipping:", donation._id.toString());
-    return donation;
-  }
-
-  await donation.updateOne({ status, paymentStatus: status });
+  // Atomically claim this status transition so concurrent/repeated gateway
+  // callbacks cannot increment totals or send receipts more than once.
+  const donation = await DonationModel.findOneAndUpdate(
+    { ...filter, status: { $ne: status } },
+    { $set: { status, paymentStatus: status } },
+    { new: false },
+  );
+  if (!donation) return DonationModel.findOne(filter);
 
   if (status === "confirmed") {
     // Update campaign progress

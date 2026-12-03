@@ -112,6 +112,7 @@ function normalizeFields(raw: Record<string, string>): {
   trackId: string;
   paymentId: string;
   responseCode: string;
+  amount: string;
   auth: string;
   ref: string;
 } {
@@ -127,6 +128,7 @@ function normalizeFields(raw: Record<string, string>): {
     trackId:      lc["trackid"]      ?? lc["track_id"]      ?? lc["orderid"] ?? lc["order_id"] ?? "",
     paymentId:    lc["paymentid"]    ?? lc["payment_id"]    ?? lc["tranid"]  ?? lc["transid"]  ?? "",
     responseCode: lc["responsecode"] ?? lc["response_code"] ?? lc["authrespcode"] ?? lc["result"] ?? "",
+    amount:       lc["amt"]          ?? lc["amount"]        ?? lc["amountsar"] ?? "",
     auth:         lc["authcode"]     ?? lc["auth"]          ?? "",
     ref:          lc["ref"]          ?? "",
   };
@@ -159,6 +161,8 @@ export interface RajhiInquiryResult {
   successful: boolean;
   /** raw result string from gateway e.g. CAPTURED, NOT CAPTURED */
   result: string;
+  /** Amount in SAR when the provider returns it */
+  amount?: number;
   /** error message if query failed */
   error?: string;
 }
@@ -253,10 +257,12 @@ export async function inquireRajhiPayment(params: {
         }
         const norm = normalizeFields(fields);
         const resultStr = norm.result || norm.responseCode || "";
+        const responseAmount = Number(norm.amount);
         return {
           queried: true,
           successful: isSuccessResult(resultStr),
           result: resultStr,
+          amount: norm.amount && Number.isFinite(responseAmount) ? responseAmount : undefined,
         };
       } catch { /* try next */ }
     }
@@ -416,10 +422,9 @@ export interface RajhiCallbackResult {
   responseCode: string;
   orderId?: string;
   paymentId?: string;
+  amount?: number;
   auth?: string;
   ref?: string;
-  /** Raw decrypted string for logging */
-  decryptedRaw?: string;
 }
 
 /**
@@ -433,16 +438,6 @@ export function verifyRajhiCallback(
   body: Record<string, string>,
   resourceKey: string
 ): RajhiCallbackResult {
-
-  // ── Simulation (for testing) ──────────────────────────────────────────────
-  if (body.TrxToken === "SIMULATED") {
-    return {
-      valid: true,
-      successful: body.Response === "A",
-      responseCode: body.Response || "SIM",
-      orderId: body.OrderID || body.OrderId,
-    };
-  }
 
   // ── Encrypted trandata path ───────────────────────────────────────────────
   // The trandata field may be hex-encoded (standard) or base64-encoded (some configs)
@@ -484,6 +479,7 @@ export function verifyRajhiCallback(
         }
 
         const norm = normalizeFields(fields);
+        const callbackAmount = Number(norm.amount);
 
         return {
           valid: true,
@@ -491,9 +487,9 @@ export function verifyRajhiCallback(
           responseCode: norm.responseCode || norm.result,
           orderId: norm.trackId || undefined,
           paymentId: norm.paymentId || undefined,
+          amount: norm.amount && Number.isFinite(callbackAmount) ? callbackAmount : undefined,
           auth: norm.auth || undefined,
           ref: norm.ref || undefined,
-          decryptedRaw: decrypted,
         };
       } catch {
         // decryption variant failed — try next
@@ -501,7 +497,7 @@ export function verifyRajhiCallback(
     }
 
     // All decryption attempts failed
-    console.error("[Rajhi Callback] All decryption attempts failed for orderId:", body.OrderID || body.trackid || "unknown");
+    console.error("[Rajhi Callback] All callback decryption attempts failed");
     return {
       valid: false,
       successful: false,
@@ -511,38 +507,9 @@ export function verifyRajhiCallback(
     };
   }
 
-  // ── Plain (unencrypted) callback path ────────────────────────────────────
-  // Some Al Rajhi configurations send plain fields without trandata.
-  // Also handles the case where trandata exists but is NOT hex/base64 encoded
-  // (e.g. Rajhi sends plaintext JSON in trandata field).
-  const plainFields: Record<string, string> = { ...body };
-
-  // If we have a trandata that couldn't be decrypted, try parsing it as plain JSON
-  if (trandataRaw && !plainFields.result && !plainFields.Result) {
-    try {
-      const maybeJson = trandataRaw.trim();
-      if (maybeJson.startsWith("[") || maybeJson.startsWith("{")) {
-        const parsed = JSON.parse(maybeJson);
-        const obj = Array.isArray(parsed) ? parsed[0] : parsed;
-        Object.assign(plainFields, obj);
-      }
-    } catch { /* not JSON, skip */ }
-  }
-
-  const norm = normalizeFields(plainFields);
-  if (norm.result || norm.trackId) {
-    return {
-      valid: true,
-      successful: isSuccessResult(norm.result),
-      responseCode: norm.responseCode || norm.result || "PLAIN",
-      orderId: norm.trackId || undefined,
-      paymentId: norm.paymentId || undefined,
-      auth: norm.auth || undefined,
-      ref: norm.ref || undefined,
-    };
-  }
-
-  console.error("[Rajhi Callback] Unrecognized callback format — field count:", Object.keys(body).length);
+  // A plain "success" field is not an authenticated gateway callback. The
+  // caller may use an order reference only to run an authenticated inquiry.
+  console.warn("[Rajhi Callback] Unencrypted callback rejected");
   return {
     valid: false,
     successful: false,

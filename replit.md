@@ -167,27 +167,23 @@ Stored as `employeeId` field on user documents.
 - `system_tasks` — Developer task management
 - `pages`, `news_articles`, `jobs`, etc.
 
-## Payment Gateway — Neoleap / Al Rajhi Bank (iPayPipe AES-192-CBC)
+## Payment Gateway — Neoleap / Al Rajhi Bank (iPayPipe AES-256-CBC)
 Integration file: `server/rajhi.ts`
 
-**Integration Mode: Browser Redirect** (confirmed from official PHP7 iPayPipe SDK)
-- AES-192-CBC encryption with first 24 bytes of ResourceKey, IV = `PGKEYENCDECIVSPC`
-- Plaintext = URL query string: `amt=&action=&responseURL=&errorURL=&trackid=&udf1=...&currencycode=682&langid=AR&id=&password=&`
-- Encrypt → hex → build redirect URL locally (NO server-to-server call needed)
-- Redirect URL: `{gateway}/PaymentHTTP.htm?param=paymentInit&trandata={hex}&errorURL=...&responseURL=...&tranportalId=...`
+**Integration Mode: Hosted payment redirect**
+- Encrypts the provider request with AES-256-CBC and sends it server-to-server.
+- The gateway returns a `PaymentID`; the browser is redirected to its hosted payment page.
+- The gateway callback must contain encrypted `trandata`; plain success fields are not trusted.
 
-**Active Production Credentials** (stored in MongoDB `settings` collection):
-| Field                   | Value                              |
-|-------------------------|------------------------------------|
-| `rajhiTranportalId`     | `B0EN812lxCZ5gwa`                 |
-| `rajhiTranportalPassword` | `$1j$179KA!lplLE`               |
-| `rajhiResourceKey`      | `60851692600660851692600660851692` |
-| `rajhiTerminalId`       | `PG580400`                         |
-| `rajhiMerchantId`       | `600004862`                        |
+Payment gateway credentials are private and must be stored only in protected
+environment settings or the authorized admin settings flow. Credentials that
+were previously written in this document or pushed to Git must be rotated with
+the payment provider; removing them from the latest version does not erase Git
+history.
 
 Fallback to env vars: `RAJHI_TRANPORTAL_ID`, `RAJHI_TRANPORTAL_PASSWORD`, `RAJHI_RESOURCE_KEY`
-Production callback URL: `https://tuwaiqassociation.sa/api/donations/rajhi-callback`
-Set `APP_URL=https://tuwaiqassociation.sa` in production env vars.
+Production callback URL: `https://www.tuwaiqassociation.sa/api/donations/rajhi-callback`
+Set `APP_URL=https://www.tuwaiqassociation.sa` in production env vars.
 
 Flow: POST /api/donations → buildRajhiPayment() → build redirect URL → frontend redirects donor →
 Al Rajhi gateway page → Neoleap POSTs to /api/donations/rajhi-callback → verifyRajhiCallback() → redirect /payment-result
@@ -197,8 +193,8 @@ Al Rajhi gateway page → Neoleap POSTs to /api/donations/rajhi-callback → ver
 - `SESSION_SECRET` — Session secret key
 - `SMTP2GO_API_KEY` — Email API key (primary)
 - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` — SMTP fallback
-- `APP_URL` — Base URL for links (default: https://tuwaiq-sa.online)
-- `RAJHI_MERCHANT_ID`, `RAJHI_TERMINAL_ID`, `RAJHI_SECRET_KEY` — Payment (optional, overridden by DB settings)
+- `APP_URL` — Base URL for links (production: https://www.tuwaiqassociation.sa)
+- `RAJHI_TRANPORTAL_ID`, `RAJHI_TRANPORTAL_PASSWORD`, `RAJHI_RESOURCE_KEY` — gateway fallback secrets; configure in Vercel Secrets for production
 
 ## File Structure
 ```

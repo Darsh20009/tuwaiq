@@ -1,11 +1,12 @@
 import nodemailer from "nodemailer";
+import { getPublicBaseUrl } from "./core/publicUrl";
 
 // =============================================
 // CONFIGURATION
 // =============================================
 const ORG_NAME = "جمعية طويق للخدمات الإنسانية";
 const ORG_LICENSE = "1000820300";
-const APP_URL = process.env.APP_URL || "https://tuwaiqassociation.sa";
+const APP_URL = getPublicBaseUrl(process.env.APP_URL || process.env.BASE_URL);
 const FROM_EMAIL = process.env.SMTP_FROM || process.env.SMTP_USER || "noreply@tuwaiqassociation.sa";
 const FROM_FORMATTED = `"${ORG_NAME}" <${FROM_EMAIL}>`;
 

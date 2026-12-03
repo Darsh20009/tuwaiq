@@ -15,6 +15,12 @@ Use an external scheduler for this app's Vercel payment-maintenance endpoints.
 
 **How to apply:** Keep Vercel's top-level cron configuration absent unless the scheduling decision is changed. Preserve the authenticated job endpoints and document the external scheduler's required frequencies and secret header.
 
+Keep this site's public URLs on `https://www.tuwaiqassociation.sa`; Vercel sends the apex hostname to `www`, so Express and every OAuth/payment callback must use the same canonical host.
+
+**Why:** The live Vercel redirect and the server's prior canonical redirect pointed in opposite directions, trapping all pages and APIs in a host redirect loop.
+
+**How to apply:** Use the `www` origin for `APP_URL`, `BASE_URL`, Google/Apple callback registrations, and payment callbacks; ensure the server never redirects `www` back to the apex.
+
 Keep dependency download URLs portable when publishing outside Replit.
 
 **Why:** Package operations in this environment can persist private registry URLs into lockfiles. An actual Vercel build could not resolve that internal host even though dependency installation and all builds worked inside Replit.

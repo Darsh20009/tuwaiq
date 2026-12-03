@@ -3,7 +3,7 @@ import { scrypt, randomBytes } from "crypto";
 import { promisify } from "util";
 
 const scryptAsync = promisify(scrypt);
-const MONGODB_URI = process.env.MONGODB_URI || "mongodb://localhost:27017/twaq";
+const MONGODB_URI = process.env.MONGODB_URI;
 
 async function hashPassword(password: string) {
   const salt = randomBytes(16).toString("hex");
@@ -12,27 +12,40 @@ async function hashPassword(password: string) {
 }
 
 async function seedAdmin() {
+  const mobile = process.env.ADMIN_SEED_MOBILE?.trim();
+  const password = process.env.ADMIN_SEED_PASSWORD;
+  if (!MONGODB_URI) throw new Error("MONGODB_URI must be set.");
+  if (!mobile || !password || password.length < 12) {
+    throw new Error("Set ADMIN_SEED_MOBILE and an ADMIN_SEED_PASSWORD of at least 12 characters.");
+  }
+
   const client = new MongoClient(MONGODB_URI);
   await client.connect();
   const db = client.db();
-  
-  // Delete existing admin to ensure fresh seed with correct password hash
-  await db.collection("users").deleteOne({ mobile: "500000000" });
-  await db.collection("users").deleteOne({ mobile: "0500000000" });
-  
-  const hashedPassword = await hashPassword("admin123");
-  await db.collection("users").insertOne({
-    name: "مدير النظام",
-    mobile: "500000000",
-    password: hashedPassword,
-    role: "admin",
-    isPublicDonor: false,
-    totalDonations: "0",
-    createdAt: new Date()
-  });
-  console.log("Admin user created/reset: mobile=500000000, password=admin123");
 
-  await client.close();
+  try {
+    const existing = await db.collection("users").findOne({ mobile });
+    if (existing) {
+      throw new Error("An account with ADMIN_SEED_MOBILE already exists; refusing to overwrite it.");
+    }
+
+    const hashedPassword = await hashPassword(password);
+    await db.collection("users").insertOne({
+      name: "مدير النظام",
+      mobile,
+      password: hashedPassword,
+      role: "admin",
+      isPublicDonor: false,
+      totalDonations: "0",
+      createdAt: new Date()
+    });
+    console.log("Admin user created. Password and mobile were not logged.");
+  } finally {
+    await client.close();
+  }
 }
 
-seedAdmin().catch(console.error);
+seedAdmin().catch((error) => {
+  console.error("[Admin seed] Failed:", error.message);
+  process.exitCode = 1;
+});

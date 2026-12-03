@@ -42,6 +42,7 @@ import { db } from "./db";
 import { frontendProxy } from "./core/frontendProxy";
 import { registerCron } from "./core/cron";
 import { initVapid } from "./core/pushNotifications";
+import { getPublicBaseUrl } from "./core/publicUrl";
 
 const isVercel = process.env.VERCEL === "1";
 
@@ -433,7 +434,7 @@ export async function initializeApplication() {
 
       const { inquireRajhiPayment } = await import("./rajhi");
       const { updateDonationStatus } = await import("./modules/donations/donations.service");
-      const baseUrl = process.env.BASE_URL || "https://tuwaiqassociation.sa";
+      const baseUrl = getPublicBaseUrl(process.env.BASE_URL);
       const cbUrl = `${baseUrl}/api/donations/rajhi-callback`;
 
       for (const donation of stuckDonations) {

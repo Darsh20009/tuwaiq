@@ -1,9 +1,10 @@
 import type { Request, Response, NextFunction } from "express";
 import { Db } from "mongodb";
+import { getPublicBaseUrl } from "./core/publicUrl";
 
 const SITE_NAME = "جمعية طويق للخدمات الإنسانية";
 const SITE_NAME_EN = "Tuwaiq Humanitarian Services Association";
-const BASE_URL_DEFAULT = "https://tuwaiqassociation.sa";
+const BASE_URL_DEFAULT = "https://www.tuwaiqassociation.sa";
 const DEFAULT_OG_IMAGE = "/images/og-main.png";
 const TWITTER_HANDLE = "@tuwaiq_2o3o";
 
@@ -605,7 +606,7 @@ export function createSEOMiddleware(db: Db) {
     if (!isBot(ua)) return next();
 
     const path = req.path;
-    const baseUrl = process.env.BASE_URL || `${req.protocol}://${req.get("host")}`;
+    const baseUrl = getPublicBaseUrl(process.env.BASE_URL || `${req.protocol}://${req.get("host")}`);
     const canonical = `${baseUrl}${path}`;
 
     let seoData: { title: string; description: string; image: string; keywords?: string } | null = null;
@@ -763,7 +764,7 @@ const STATIC_PAGES = [
 
 export function registerSitemapRoute(app: any, db: Db) {
   app.get("/sitemap.xml", async (req: Request, res: Response) => {
-    const baseUrl = process.env.BASE_URL || `${req.protocol}://${req.get("host")}`;
+    const baseUrl = getPublicBaseUrl(process.env.BASE_URL || `${req.protocol}://${req.get("host")}`);
     const now = new Date().toISOString().split("T")[0];
 
     const urls: { loc: string; lastmod: string; changefreq: string; priority: string }[] =

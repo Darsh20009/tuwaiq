@@ -6,6 +6,8 @@ import { handleError } from "../../core/errors";
 import { db } from "../../db";
 import { verifyRajhiCallback, aesEncryptVariant, inquireRajhiPayment } from "../../rajhi";
 import { DonationModel } from "../../models/Donation.model";
+import { PaymentModel } from "../../models/Payment.model";
+import { getPublicBaseUrl } from "../../core/publicUrl";
 
 export async function createDonation(req: Request, res: Response): Promise<void> {
   try {
@@ -228,6 +230,10 @@ export async function softDeleteDonation(req: Request, res: Response): Promise<v
 export async function getDonationStatus(req: Request, res: Response): Promise<void> {
   try {
     const id = String(req.params.id);
+    if (!/^[a-f\d]{24}$/i.test(id)) {
+      res.status(404).json({ success: false });
+      return;
+    }
     const donation = await donationsService.getDonationById(id);
     if (!donation) {
       res.status(404).json({ success: false });
@@ -240,12 +246,9 @@ export async function getDonationStatus(req: Request, res: Response): Promise<vo
       status: d.status,
       paymentStatus: d.paymentStatus,
       amount: d.amount,
-      donorName: d.donorName,
-      donorEmail: d.donorEmail,
       type: d.type,
       certificateId: d.certificateId,
       receiptId: d.receiptId,
-      createdAt: d.createdAt,
     });
   } catch (err) {
     handleError(err, res);
@@ -268,7 +271,7 @@ export async function rajhiDebug(req: Request, res: Response): Promise<void> {
     const tranportalId       = s?.rajhiTranportalId       || process.env.RAJHI_TRANPORTAL_ID || "";
     const tranportalPassword = s?.rajhiTranportalPassword || process.env.RAJHI_TRANPORTAL_PASSWORD || "";
     const resourceKey        = s?.rajhiResourceKey        || process.env.RAJHI_RESOURCE_KEY || "";
-    const baseUrl = process.env.BASE_URL || "https://tuwaiqassociation.sa";
+    const baseUrl = getPublicBaseUrl(process.env.BASE_URL);
     const callbackUrl = `${baseUrl}/api/donations/rajhi-callback`;
     const GATEWAY_API_URL = "https://digitalpayments.alrajhibank.com.sa/pg/payment/hosted.htm";
     const testOrderId = "DEBUG-TEST-001";
@@ -457,34 +460,33 @@ export async function handleRajhiCallback(req: Request, res: Response): Promise<
     // Merge body + query params — Al Rajhi may use GET or POST
     const body = { ...rawBody, ...req.query } as Record<string, string>;
 
-    // Log EVERYTHING — critical for diagnosing payment issues in production
-    console.log("[Rajhi Callback] ══════════════════════════════════════════");
-    console.log("[Rajhi Callback] Method:", req.method);
-    console.log("[Rajhi Callback] Content-Type:", req.headers["content-type"]);
-    console.log("[Rajhi Callback] Raw body keys:", Object.keys(body));
-    console.log("[Rajhi Callback] Raw body:", JSON.stringify(body));
+    const trandataFull = body.trandata || body.TranData || body.TRANDATA || "";
+    const rawBytes = Buffer.isBuffer((req as any).rawBody)
+      ? (req as any).rawBody.length
+      : Buffer.byteLength(JSON.stringify(body));
+    console.log("[Rajhi Callback] Received", JSON.stringify({
+      method: req.method,
+      contentType: req.headers["content-type"] || "",
+      fieldCount: Object.keys(body).length,
+      hasEncryptedData: Boolean(trandataFull),
+      encryptedDataLength: String(trandataFull).length,
+      bodyBytes: rawBytes,
+    }));
 
-    // ── Persist raw callback to MongoDB for production debugging ──────────────
-    // Even if the payment fails to parse, we can inspect this record later
+    // Persist diagnostic metadata only. Never retain callback payloads,
+    // encrypted payment data, identifiers, or other donor information.
     try {
-      const trandataFull = body.trandata || body.TranData || body.TRANDATA || "";
       await db.collection("payment_callbacks").insertOne({
         receivedAt: callbackAt,
         method: req.method,
         contentType: req.headers["content-type"] || "",
         bodyKeys: Object.keys(body),
-        // Save all body fields except trandata for quick overview
-        bodyWithoutTrandata: Object.fromEntries(
-          Object.entries(body).filter(([k]) => k.toLowerCase() !== "trandata")
-        ),
-        // Save full trandata separately for decryption attempts
-        trandata: trandataFull,
-        trandataLength: trandataFull.length,
-        // Also show first 300 chars for quick inspection
-        trandataPreview: trandataFull.slice(0, 300),
+        hasEncryptedData: Boolean(trandataFull),
+        encryptedDataLength: String(trandataFull).length,
+        bodyBytes: rawBytes,
       });
     } catch (logErr) {
-      console.error("[Rajhi Callback] Could not save callback log:", (logErr as Error).message);
+      console.error("[Rajhi Callback] Could not save diagnostic metadata");
     }
 
     const siteSettings = await db.collection("settings").findOne({});
@@ -501,8 +503,6 @@ export async function handleRajhiCallback(req: Request, res: Response): Promise<
       valid: result.valid,
       successful: result.successful,
       responseCode: result.responseCode,
-      orderId: result.orderId,
-      paymentId: result.paymentId,
     }));
 
     // Resolve the order ID from multiple possible sources
@@ -520,27 +520,41 @@ export async function handleRajhiCallback(req: Request, res: Response): Promise<
       const donationByRef = await db.collection("donations").findOne({ rajhiRef: rajhiPaymentId });
       if (donationByRef) {
         orderId = donationByRef._id.toString();
-        console.log("[Rajhi Callback] ✅ Resolved orderId via rajhiRef:", rajhiPaymentId, "→", orderId);
       }
     }
 
     if (!orderId) {
-      // Can't identify which donation — log and return a safe response
-      console.error("[Rajhi Callback] ⚠️  Cannot identify orderId from callback. Full body:", JSON.stringify(body));
+      console.warn("[Rajhi Callback] Could not identify the payment reference");
       res.redirect("/payment-result?status=pending");
       return;
     }
 
-    console.log("[Rajhi Callback] Resolved orderId:", orderId);
+    const matchingDonation = await donationsService.getDonationById(orderId);
+    if (!matchingDonation || matchingDonation.paymentMethod !== "rajhi") {
+      console.warn("[Rajhi Callback] Payment reference did not match a Rajhi donation");
+      res.redirect("/payment-result?status=pending");
+      return;
+    }
+
+    const confirmRajhiDonation = async () => {
+      const donation = await donationsService.updateDonationStatus({ _id: orderId }, "confirmed");
+      if (donation) {
+        await PaymentModel.findOneAndUpdate(
+          { donationId: orderId, provider: "rajhi" },
+          { $set: { status: "success", paidAt: new Date() } },
+        );
+      }
+      return donation;
+    };
 
     // ── Helper: always inquiry before marking failed ───────────────────────────
-    const runInquiry = async (): Promise<{ queried: boolean; successful: boolean; result: string }> => {
+    const runInquiry = async (): Promise<{ queried: boolean; successful: boolean; result: string; amount?: number }> => {
       try {
         const s2 = (await db.collection("settings").findOne({})) as any;
         const tId  = s2?.rajhiTranportalId       || process.env.RAJHI_TRANPORTAL_ID || "";
         const tPwd = s2?.rajhiTranportalPassword || process.env.RAJHI_TRANPORTAL_PASSWORD || "";
         const rKey = s2?.rajhiResourceKey        || process.env.RAJHI_RESOURCE_KEY || "";
-        const cbUrl = `${process.env.BASE_URL || "https://tuwaiqassociation.sa"}/api/donations/rajhi-callback`;
+        const cbUrl = `${getPublicBaseUrl(process.env.BASE_URL)}/api/donations/rajhi-callback`;
         if (!tId || !tPwd || !rKey) return { queried: false, successful: false, result: "" };
         const donationForInq = await donationsService.getDonationById(orderId);
         const rajhiRef = (donationForInq as any)?.rajhiRef;
@@ -557,8 +571,17 @@ export async function handleRajhiCallback(req: Request, res: Response): Promise<
     };
 
     if (result.successful) {
+      if (result.amount !== undefined && Math.abs(result.amount - Number(matchingDonation.amount)) > 0.01) {
+        console.warn("[Rajhi Callback] Captured amount did not match the donation");
+        res.redirect("/payment-result?status=pending&id=" + encodeURIComponent(orderId));
+        return;
+      }
       // ✅ Callback confirmed: payment captured
-      await donationsService.updateDonationStatus({ _id: orderId }, "confirmed");
+      const confirmed = await confirmRajhiDonation();
+      if (!confirmed) {
+        res.redirect("/payment-result?status=pending&id=" + encodeURIComponent(orderId));
+        return;
+      }
       console.log("[Rajhi Callback] ✅ Donation", orderId, "marked CONFIRMED (callback)");
       res.redirect(`/payment-result?status=success&id=${orderId}`);
       return;
@@ -570,7 +593,16 @@ export async function handleRajhiCallback(req: Request, res: Response): Promise<
     console.log("[Rajhi Callback] Inquiry result:", inquiry.queried, inquiry.successful, inquiry.result);
 
     if (inquiry.successful) {
-      await donationsService.updateDonationStatus({ _id: orderId }, "confirmed");
+      if (inquiry.amount !== undefined && Math.abs(inquiry.amount - Number(matchingDonation.amount)) > 0.01) {
+        console.warn("[Rajhi Callback] Inquired amount did not match the donation");
+        res.redirect("/payment-result?status=pending&id=" + encodeURIComponent(orderId));
+        return;
+      }
+      const confirmed = await confirmRajhiDonation();
+      if (!confirmed) {
+        res.redirect("/payment-result?status=pending&id=" + encodeURIComponent(orderId));
+        return;
+      }
       console.log("[Rajhi Callback] ✅ Donation", orderId, "CONFIRMED via inquiry");
       res.redirect(`/payment-result?status=success&id=${orderId}`);
       return;
@@ -652,7 +684,7 @@ export async function rajhiInquiry(req: Request, res: Response): Promise<void> {
       return;
     }
 
-    const baseUrl = process.env.BASE_URL || "https://tuwaiqassociation.sa";
+      const baseUrl = getPublicBaseUrl(process.env.BASE_URL);
     const callbackUrl = `${baseUrl}/api/donations/rajhi-callback`;
 
     // orderId = donation's MongoDB _id = trackId sent during initiation
@@ -727,7 +759,7 @@ export async function rajhiRecoverPending(req: Request, res: Response): Promise<
 
     console.log(`[Rajhi Recovery] Processing ${pendingDonations.length} pending donations...`);
 
-    const baseUrl = process.env.BASE_URL || "https://tuwaiqassociation.sa";
+    const baseUrl = getPublicBaseUrl(process.env.BASE_URL);
     const callbackUrl = `${baseUrl}/api/donations/rajhi-callback`;
     const results = { confirmed: 0, failed: 0, unclear: 0, errors: 0 };
 
@@ -791,6 +823,15 @@ export async function getPaymentCallbacks(req: Request, res: Response): Promise<
     const callbacks = await db
       .collection("payment_callbacks")
       .find({})
+      .project({
+        receivedAt: 1,
+        method: 1,
+        contentType: 1,
+        bodyKeys: 1,
+        hasEncryptedData: 1,
+        encryptedDataLength: 1,
+        bodyBytes: 1,
+      })
       .sort({ receivedAt: -1 })
       .limit(limit)
       .toArray();

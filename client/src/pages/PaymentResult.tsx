@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  Heart, Home, Mail, Send, CheckCircle2, Shield, Loader2, Phone, Clock
+  Heart, Home, Mail, Send, CheckCircle2, Shield, Loader2, Phone, Clock, AlertTriangle
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,8 +22,6 @@ const DONATION_TYPE_LABELS: Record<string, string> = {
 export default function PaymentResult() {
   const params     = new URLSearchParams(window.location.search);
   const donationId = params.get("id");
-  const urlStatus  = params.get("status"); // "success" | "pending" | "failed"
-
   const [donationData, setDonationData]   = useState<any>(null);
   const [fetching,     setFetching]       = useState(true);
   const [guestEmail,   setGuestEmail]     = useState("");
@@ -31,6 +29,12 @@ export default function PaymentResult() {
   const [pdfSent,      setPdfSent]        = useState(false);
   const [pdfError,     setPdfError]       = useState("");
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const paymentConfirmed = donationData?.status === "confirmed"
+    || donationData?.status === "success"
+    || donationData?.paymentStatus === "confirmed"
+    || donationData?.paymentStatus === "success";
+  const paymentFailed = donationData?.status === "failed"
+    || donationData?.paymentStatus === "failed";
 
   const { data: settings } = useQuery<any>({ queryKey: ["/api/settings"] });
   const assocName = settings?.associationName || "جمعية طويق للخدمات الإنسانية";
@@ -49,20 +53,11 @@ export default function PaymentResult() {
     pixelsReady.current = true;
   }, [settings]);
 
-  // Step 2: Fire Purchase event — only for confirmed/success payments, only once
-  // Waits until BOTH pixels are initialized AND donation data is available.
-  // Guards: status must be "success" from URL OR donation is confirmed in DB.
+  // Only the server's persisted verified payment status can trigger a purchase event.
   useEffect(() => {
     if (pixelsFired.current) return;
     if (!donationId || !donationData || !pixelsReady.current) return;
-
-    const donationConfirmed =
-      donationData.status === "confirmed" ||
-      donationData.status === "success" ||
-      donationData.paymentStatus === "confirmed" ||
-      urlStatus === "success";
-
-    if (!donationConfirmed) return;
+    if (!paymentConfirmed) return;
 
     pixelsFired.current = true;
     firePurchaseEvent({
@@ -71,7 +66,7 @@ export default function PaymentResult() {
       currency: donationData.currency || "SAR",
       contentName: DONATION_TYPE_LABELS[donationData.type] || donationData.type || "تبرع",
     });
-  }, [donationData, donationId, urlStatus]);
+  }, [donationData, donationId, paymentConfirmed]);
 
   // Fetch donation details in background — only to show amount/reference, not status
   useEffect(() => {
@@ -101,7 +96,7 @@ export default function PaymentResult() {
   }, [donationId]);
 
   const sendGuestPdf = async () => {
-    if (!donationId || !guestEmail || pdfSending) return;
+    if (!donationId || !paymentConfirmed || !guestEmail || pdfSending) return;
     setPdfSending(true);
     setPdfError("");
     try {
@@ -125,7 +120,13 @@ export default function PaymentResult() {
         <div className="bg-white rounded-3xl shadow-xl overflow-hidden border border-gray-100">
 
           {/* ── Header ── */}
-          <div className="bg-gradient-to-b from-emerald-500 to-emerald-600 px-8 py-8 text-center relative overflow-hidden">
+          <div className={`px-8 py-8 text-center relative overflow-hidden ${
+            paymentConfirmed
+              ? "bg-gradient-to-b from-emerald-500 to-emerald-600"
+              : paymentFailed
+                ? "bg-gradient-to-b from-red-500 to-red-600"
+                : "bg-gradient-to-b from-amber-500 to-amber-600"
+          }`}>
             <div className="absolute -top-8 -right-8 w-32 h-32 bg-white/10 rounded-full" />
             <div className="absolute -bottom-6 -left-6 w-24 h-24 bg-white/10 rounded-full" />
 
@@ -148,31 +149,61 @@ export default function PaymentResult() {
 
             {/* Animated check */}
             <div className="relative w-20 h-20 mx-auto mb-4">
-              <div className="absolute inset-0 rounded-full bg-white/20 animate-ping" style={{ animationDuration: "1.4s", animationIterationCount: 3 }} />
+              {paymentConfirmed && <div className="absolute inset-0 rounded-full bg-white/20 animate-ping" style={{ animationDuration: "1.4s", animationIterationCount: 3 }} />}
               <div className="relative w-20 h-20 rounded-full bg-white/25 flex items-center justify-center">
-                <CheckCircle2 className="w-11 h-11 text-white" />
+                {fetching
+                  ? <Loader2 className="w-10 h-10 text-white animate-spin" />
+                  : paymentConfirmed
+                    ? <CheckCircle2 className="w-11 h-11 text-white" />
+                    : paymentFailed
+                      ? <AlertTriangle className="w-10 h-10 text-white" />
+                      : <Clock className="w-10 h-10 text-white" />}
               </div>
             </div>
 
-            <h1 className="text-white text-2xl font-bold mb-1">جزاك الله خيراً</h1>
-            <p className="text-emerald-100 text-sm font-medium">تبرعكم وصل — كتب الله أجركم</p>
+            <h1 className="text-white text-2xl font-bold mb-1">
+              {paymentConfirmed
+                ? "جزاك الله خيراً"
+                : fetching
+                  ? "جارٍ التحقق من الدفع"
+                  : paymentFailed
+                    ? "لم يكتمل الدفع"
+                    : donationData
+                      ? "العملية قيد التحقق"
+                      : "تعذر التحقق من العملية"}
+            </h1>
+            <p className="text-white/90 text-sm font-medium">
+              {paymentConfirmed
+                ? "تم تأكيد تبرعكم — كتب الله أجركم"
+                : !fetching && !donationData
+                  ? "لم نتمكن من استرجاع حالة التبرع. تواصل معنا للتأكد قبل إعادة الدفع."
+                : paymentFailed
+                  ? "لم يؤكد النظام وصول المبلغ. يرجى التواصل معنا إذا ظهر خصم على حسابك."
+                  : "لن نؤكد التبرع حتى تصلنا نتيجة موثقة من بوابة الدفع."}
+            </p>
           </div>
 
           {/* ── Body ── */}
           <div className="px-7 py-6 space-y-5">
 
-            {/* Review notice */}
-            <div className="flex items-start gap-3 bg-amber-50 border border-amber-100 rounded-2xl p-4">
-              <Clock className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
-              <div>
-                <p className="text-sm font-bold text-amber-800 mb-0.5">قيد المراجعة من الإدارة</p>
-                <p className="text-xs text-amber-700 leading-relaxed">
-                  سيقوم فريقنا بمراجعة العملية يدوياً والتأكد من وصول تبرعكم.
-                  لمتابعة التبرع تواصلوا معنا على{" "}
-                  <a href="tel:+966505793012" className="font-bold underline">0505793012</a>
-                </p>
+            {!paymentConfirmed && (
+              <div className="flex items-start gap-3 bg-amber-50 border border-amber-100 rounded-2xl p-4">
+                <Clock className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-sm font-bold text-amber-800 mb-0.5">
+                    {paymentFailed
+                      ? "تعذر تأكيد الدفع"
+                      : donationData
+                        ? "قيد التحقق من بوابة الدفع"
+                        : "تعذر العثور على العملية"}
+                  </p>
+                  <p className="text-xs text-amber-700 leading-relaxed">
+                    إذا تم خصم المبلغ ولم تتغير الحالة، تواصل معنا على{" "}
+                    <a href="tel:+966505793012" className="font-bold underline">0505793012</a>
+                  </p>
+                </div>
               </div>
-            </div>
+            )}
 
             {/* Donation details */}
             {fetching ? (
@@ -191,12 +222,6 @@ export default function PaymentResult() {
                 </div>
                 <div className="h-px bg-emerald-100" />
                 <div className="grid grid-cols-2 gap-2 text-sm">
-                  {donationData.donorName && (
-                    <div>
-                      <p className="text-emerald-600 text-xs">اسم المتبرع</p>
-                      <p className="font-semibold text-gray-800 truncate">{donationData.donorName}</p>
-                    </div>
-                  )}
                   {donationData.type && (
                     <div>
                       <p className="text-emerald-600 text-xs">نوع التبرع</p>
@@ -223,7 +248,7 @@ export default function PaymentResult() {
             </p>
 
             {/* PDF certificate email */}
-            {donationId && (
+            {donationId && paymentConfirmed && (
               <div className="bg-emerald-50 border border-emerald-100 rounded-2xl p-4 space-y-3">
                 <div className="flex items-center gap-2">
                   <Mail className="w-4 h-4 text-emerald-600 shrink-0" />

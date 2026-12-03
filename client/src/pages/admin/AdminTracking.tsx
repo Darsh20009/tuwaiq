@@ -151,9 +151,9 @@ export default function AdminTracking() {
   const [donorSearch, setDonorSearch] = useState("");
 
   const { data: settings } = useQuery<any>({
-    queryKey: ["/api/settings"],
+    queryKey: ["/api/admin/settings"],
     queryFn: async () => {
-      const res = await fetch("/api/settings", { credentials: "include" });
+      const res = await fetch("/api/admin/settings", { credentials: "include" });
       return res.ok ? res.json() : {};
     },
   });
@@ -168,7 +168,7 @@ export default function AdminTracking() {
 
   const saveMutation = useMutation({
     mutationFn: async (data: Record<string, string>) => {
-      const res = await fetch("/api/settings", {
+      const res = await fetch("/api/admin/settings", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
@@ -177,7 +177,7 @@ export default function AdminTracking() {
       if (!res.ok) throw new Error("فشل الحفظ");
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/settings"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/settings"] });
       toast({ title: "✓ تم حفظ إعدادات التتبع" });
       setConfiguring(null);
     },

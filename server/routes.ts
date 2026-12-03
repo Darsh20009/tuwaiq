@@ -46,6 +46,8 @@ import {
   deleteStoredUpload,
   uploadBucket,
 } from "./core/uploadStorage";
+import { getPublicBaseUrl } from "./core/publicUrl";
+import { pickPublicSettings } from "./core/publicSettings";
 
 // Simple in-memory rate limiter for sensitive endpoints
 const resetRateLimits = new Map<string, { count: number; resetAt: number }>();
@@ -124,8 +126,6 @@ export async function registerRoutes(
           if (cleanMobile.startsWith("966")) cleanMobile = cleanMobile.slice(3);
           if (cleanMobile.startsWith("0")) cleanMobile = cleanMobile.slice(1);
           
-          console.log(`Login attempt for mobile: ${mobile} (cleaned: ${cleanMobile})`);
-          
           const user = await storage.getUserByMobile(cleanMobile);
           if (!user || !user.password || !(await comparePasswords(password, user.password))) {
             return done(null, false, { message: "رقم الجوال أو كلمة المرور غير صحيحة" });
@@ -141,8 +141,10 @@ export async function registerRoutes(
   // ── Google OAuth 2.0 Strategy ──
   if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
     const devBase = process.env.REPLIT_DEV_DOMAIN ? `https://${process.env.REPLIT_DEV_DOMAIN}` : null;
-    const baseUrl = process.env.VITE_APP_URL || (process.env.NODE_ENV !== "production" && devBase ? devBase : null) || process.env.BASE_URL || "https://tuwaiqassociation.sa";
-    const callbackURL = process.env.GOOGLE_CALLBACK_URL || `${baseUrl}/api/auth/google/callback`;
+    const baseUrl = getPublicBaseUrl(process.env.VITE_APP_URL || (process.env.NODE_ENV !== "production" && devBase ? devBase : null) || process.env.BASE_URL);
+    const callbackURL = process.env.GOOGLE_CALLBACK_URL
+      ? `${getPublicBaseUrl(process.env.GOOGLE_CALLBACK_URL)}/api/auth/google/callback`
+      : `${baseUrl}/api/auth/google/callback`;
     console.log(`[Google OAuth] callbackURL = ${callbackURL}`);
     passport.use(
       new GoogleStrategy(
@@ -190,7 +192,7 @@ export async function registerRoutes(
   // ── Apple Sign In Strategy ──
   if (process.env.APPLE_CLIENT_ID && process.env.APPLE_TEAM_ID && process.env.APPLE_KEY_ID && process.env.APPLE_PRIVATE_KEY_B64) {
     const devBase = process.env.REPLIT_DEV_DOMAIN ? `https://${process.env.REPLIT_DEV_DOMAIN}` : null;
-    const baseUrl = process.env.VITE_APP_URL || (process.env.NODE_ENV !== "production" && devBase ? devBase : null) || process.env.BASE_URL || "https://tuwaiqassociation.sa";
+    const baseUrl = getPublicBaseUrl(process.env.VITE_APP_URL || (process.env.NODE_ENV !== "production" && devBase ? devBase : null) || process.env.BASE_URL);
     const appleCallbackURL = `${baseUrl}/api/auth/apple/callback`;
     const privateKeyString = Buffer.from(process.env.APPLE_PRIVATE_KEY_B64, "base64").toString("utf8");
     console.log(`[Apple Sign In] callbackURL = ${appleCallbackURL}`);
@@ -352,6 +354,8 @@ export async function registerRoutes(
           to: user.email,
           subject: template.subject,
           html: template.html
+        }).catch(() => {
+          console.warn("[Auth] Welcome email could not be sent; account creation will continue");
         });
       }
 
@@ -493,7 +497,7 @@ export async function registerRoutes(
 
       // Determine which payment gateway to use
       const siteSettings = await db.collection("settings").findOne({});
-      const appUrl = process.env.APP_URL || `https://${process.env.REPLIT_DEV_DOMAIN || "localhost:5000"}`;
+      const appUrl = getPublicBaseUrl(process.env.APP_URL || process.env.BASE_URL || (process.env.REPLIT_DEV_DOMAIN ? `https://${process.env.REPLIT_DEV_DOMAIN}` : undefined));
 
       // Check if payment method is enabled in admin settings
       const enableRajhiPayment  = siteSettings?.enableRajhiPayment === true;   // default false
@@ -517,13 +521,11 @@ export async function registerRoutes(
       const resourceKey        = siteSettings?.rajhiResourceKey        || process.env.RAJHI_RESOURCE_KEY;
 
       if (!tranportalId || !tranportalPassword || !resourceKey) {
-        const callbackUrl = `${appUrl}/api/donations/rajhi-callback?ref=${geideaRef}&Response=A&SimulatedHash=1`;
-        return res.json({
-          success: true,
-          simulation: true,
-          redirectUrl: callbackUrl,
-          donationId: donation.id,
-          message: "وضع المحاكاة — يرجى ضبط بيانات بوابة الدفع من الإعدادات",
+        await storage.updateDonationStatus(geideaRef, "failed");
+        return res.status(503).json({
+          success: false,
+          code: "PAYMENT_NOT_CONFIGURED",
+          message: "الدفع الإلكتروني غير متاح حالياً. يرجى المحاولة لاحقاً.",
         });
       }
 
@@ -599,26 +601,10 @@ export async function registerRoutes(
   // side-effects (email, certificate, invoice, user stats).
 
 
-  // ---- Legacy GET callback (kept for backward compat / simulation) ----
-  app.get(api.donations.callback.path, async (req, res) => {
-    const { ref, status } = req.query;
-    if (typeof ref !== "string" || typeof status !== "string") {
-      return res.status(400).send("طلب غير صالح");
-    }
-    if (status === "success") {
-      const confirmed = await confirmDonationByRef(ref, "online");
-      if (confirmed) {
-        fireNotifyAdmins(
-          "💰 تبرع جديد مؤكد",
-          `${confirmed.donorName || "فاعل خير"} تبرع بمبلغ ${confirmed.amount} ريال عبر الدفع الإلكتروني`,
-          { type: "success", link: "/admin/donations", icon: "💰" }
-        ).catch(() => {});
-      }
-      res.redirect(`/payment-result?status=success&id=${ref}`);
-    } else {
-      await storage.updateDonationStatus(ref, "failed");
-      res.redirect(`/payment-result?status=failed&id=${ref}`);
-    }
+  // Retire the legacy public callback: it accepted an unverified success query.
+  // Real gateway confirmations use the encrypted Al Rajhi callback route.
+  app.get(api.donations.callback.path, (_req, res) => {
+    res.status(410).json({ message: "مسار الدفع القديم متوقف؛ أعد بدء التبرع من الموقع." });
   });
 
   app.get(api.donations.list.path, async (req, res) => {
@@ -1638,7 +1624,7 @@ export async function registerRoutes(
               updatedAt: new Date(),
             });
             // Send setup email
-            const appUrl = process.env.APP_URL || "https://tuwaiqassociation.sa";
+            const appUrl = getPublicBaseUrl(process.env.APP_URL || process.env.BASE_URL);
             const setupLink = `${appUrl}/setup-password?token=${setupToken}`;
             const template = emailTemplates.employeeSetup(app.name, employeeId, setupLink, empRole);
             await sendEmail({ to: app.email, subject: template.subject, html: template.html });
@@ -2395,11 +2381,36 @@ export async function registerRoutes(
       const cached = getCache("settings");
       if (cached) return res.json(cached);
       const settings = await db.collection("settings").findOne({});
-      const data = settings || {};
+      const data = pickPublicSettings(settings as Record<string, unknown> | null);
       setCache("settings", data, 300_000);
       res.json(data);
     } catch (err) {
       res.status(500).json({ message: "خطأ في جلب الإعدادات" });
+    }
+  });
+
+  app.get("/api/admin/settings", requireRole("admin"), async (_req, res) => {
+    try {
+      const settings = await db.collection("settings").findOne({});
+      res.json(settings || {});
+    } catch {
+      res.status(500).json({ message: "خطأ في جلب الإعدادات" });
+    }
+  });
+
+  app.put("/api/admin/settings", requireRole("admin"), async (req, res) => {
+    try {
+      invalidateCache("settings");
+      const { _id, id, ...body } = req.body;
+      await db.collection("settings").updateOne(
+        {},
+        { $set: { ...body, updatedAt: new Date() } },
+        { upsert: true }
+      );
+      res.json({ success: true });
+    } catch (err: any) {
+      console.error("Settings save error:", err?.message || err);
+      res.status(500).json({ message: "خطأ في حفظ الإعدادات" });
     }
   });
 
@@ -2829,7 +2840,7 @@ export async function registerRoutes(
       const setupToken = randomBytes(32).toString("hex");
       const setupTokenExpiry = new Date(Date.now() + 48 * 60 * 60 * 1000);
       await usersCollection.updateOne({ _id: user._id }, { $set: { setupToken, setupTokenExpiry, needsPasswordSetup: true } });
-      const appUrl = process.env.APP_URL || "https://tuwaiqassociation.sa";
+      const appUrl = getPublicBaseUrl(process.env.APP_URL || process.env.BASE_URL);
       const setupLink = `${appUrl}/setup-password?token=${setupToken}`;
       const template = emailTemplates.employeeSetup(user.name, user.employeeId || "TQ-???", setupLink, user.role || "employee");
       await sendEmail({ to: user.email, subject: template.subject, html: template.html });
@@ -2964,7 +2975,7 @@ export async function registerRoutes(
 
       // Also send email notification if recipient has email
       if (recipient.email) {
-        const appUrl = process.env.APP_URL || "https://tuwaiqassociation.sa";
+        const appUrl = getPublicBaseUrl(process.env.APP_URL || process.env.BASE_URL);
         const template = emailTemplates.internalMail(me.name, me.employeeId || "غير محدد", subject, body, appUrl);
         await sendEmail({ to: recipient.email, subject: template.subject, html: template.html }).catch(() => {});
       }

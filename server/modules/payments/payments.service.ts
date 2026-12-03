@@ -7,6 +7,7 @@ import { sendEmail } from "../../mail";
 import { ValidationError } from "../../core/errors";
 import { db } from "../../db";
 import { fireNotifyAdmins } from "../../core/notifications";
+import { getPublicBaseUrl } from "../../core/publicUrl";
 
 async function getSiteSettings(): Promise<Record<string, any>> {
   try {
@@ -52,9 +53,7 @@ export async function initiateRajhi(params: {
   // Always use the production domain for Al Rajhi callbacks.
   // REPLIT_DEV_DOMAIN is only for dev previews — using it would send callbacks
   // to an ephemeral URL that may change on restart, causing lost payments.
-  const baseUrl =
-    process.env.BASE_URL ||
-    "https://tuwaiqassociation.sa";
+  const baseUrl = getPublicBaseUrl(process.env.BASE_URL);
   const callbackUrl = `${baseUrl}/api/donations/rajhi-callback`;
   console.log("[Rajhi] Callback URL:", callbackUrl);
 
@@ -106,7 +105,7 @@ export async function handleRajhiCallback(body: any): Promise<string | false> {
     try {
       const tranportalId       = siteSettings.rajhiTranportalId       || process.env.RAJHI_TRANPORTAL_ID || "";
       const tranportalPassword = siteSettings.rajhiTranportalPassword || process.env.RAJHI_TRANPORTAL_PASSWORD || "";
-      const baseUrl = process.env.BASE_URL || "https://tuwaiqassociation.sa";
+      const baseUrl = getPublicBaseUrl(process.env.BASE_URL);
       const cbUrl   = `${baseUrl}/api/donations/rajhi-callback`;
       if (tranportalId && tranportalPassword && resourceKey) {
         const donationForInq = await getDonationById(orderId);
@@ -143,7 +142,7 @@ export async function handleRajhiCallback(body: any): Promise<string | false> {
   await updateDonationStatus({ _id: orderId }, status);
 
   await PaymentModel.findOneAndUpdate(
-    { transactionId: orderId, provider: "rajhi" },
+    { donationId: new mongoose.Types.ObjectId(orderId), provider: "rajhi" },
     {
       status: "success",
       paidAt: new Date(),

@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import * as paymentsService from "./payments.service";
 import { handleError } from "../../core/errors";
+import { getPublicBaseUrl } from "../../core/publicUrl";
 
 export async function initiateRajhi(req: Request, res: Response): Promise<void> {
   try {
@@ -34,7 +35,7 @@ export async function rajhiCallback(req: Request, res: Response): Promise<void> 
   } catch (_) {
     // ignore processing errors — always thank the donor
   }
-  const redirectBase = process.env.BASE_URL || "";
+  const redirectBase = getPublicBaseUrl(process.env.BASE_URL);
   const idParam = donationId ? `&id=${encodeURIComponent(donationId)}` : "";
   res.redirect(`${redirectBase}/payment-result?status=success${idParam}`);
 }

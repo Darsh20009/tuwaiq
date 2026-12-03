@@ -34,15 +34,17 @@ environment. Replit Secrets are not automatically copied to Vercel.
 | `MONGODB_URI` | Existing MongoDB connection; use a dedicated development database for Preview deployments. |
 | `SESSION_SECRET` | Strong session signing secret, at least 32 characters. |
 | `JWT_SECRET` | Required for the existing token-based authentication and privileged recurring-donation processing endpoint. |
-| `APP_URL`, `BASE_URL` | Actual public Vercel/custom domain for links, SEO and callbacks. Do not leave these pointing at an unrelated deployment. |
+| `APP_URL`, `BASE_URL` | Canonical public domain for links, SEO and callbacks: `https://www.tuwaiqassociation.sa`. The apex redirects to `www`. |
 | `CRON_SECRET` | Strong secret used to authorize scheduled requests with `Authorization: Bearer …`. |
 | `ENABLE_PAYMENT_JOBS` | Set to `true` **only** in Production after deliberately configuring and testing the payment and email services. Otherwise scheduled requests return 503 without processing donations. |
 
 Configure the app's existing email transport, OAuth, payment gateway and Web
 Push credentials only for the services you intend to use. Keep them in Vercel's
-secret environment settings, not source code. Register the new public callback
-URLs with the corresponding providers. MongoDB must allow connections from the
-Vercel environment. Payment providers may require approved outbound IPs.
+secret environment settings, not source code. Register
+`https://www.tuwaiqassociation.sa/api/auth/google/callback` with Google and
+`https://www.tuwaiqassociation.sa/api/auth/apple/callback` with Apple. Use the
+same canonical host for `BASE_URL` and `APP_URL`. MongoDB must allow connections
+from the Vercel environment. Payment providers may require approved outbound IPs.
 
 Do not use live gateway/email credentials to test Preview deployments.
 
@@ -162,9 +164,9 @@ by the deployment adapter.
 - Confirm the service names, public routing and binding in `vercel.json`.
 - Configure Vercel environment variables and scheduler support.
 - Migrate any existing local uploads you need to retain.
-- Address the existing public `/api/settings` response exposing private settings
-  before publishing. The adapter no longer logs API response bodies, but this
-  is not a full security remediation or audit.
+- The public `/api/settings` endpoint now returns only an allowlist of public
+  fields; full settings require the protected admin endpoint. Verify this again
+  after deploying, and keep all provider secrets in protected settings.
 - Verify sign-in, role-restricted screens, payment callbacks and email with
   test accounts/providers before enabling production payment jobs.
 

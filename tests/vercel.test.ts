@@ -8,6 +8,12 @@ import multer from "multer";
 import { frontendProxy } from "../server/core/frontendProxy";
 import { registerCron } from "../server/core/cron";
 import { db, connectToMongo } from "../server/db";
+import { enforceHttps } from "../server/core/securityMiddleware";
+import { getPublicBaseUrl } from "../server/core/publicUrl";
+import { pickPublicSettings } from "../server/core/publicSettings";
+import { DonationModel } from "../server/models/Donation.model";
+import { updateDonationStatus } from "../server/modules/donations/donations.service";
+import { aesEncryptVariant, initiateRajhiPayment, verifyRajhiCallback } from "../server/rajhi";
 import {
   mongoUploadStorage, serveStoredUpload, findStoredUpload, deleteStoredUpload,
 } from "../server/core/uploadStorage";
@@ -22,6 +28,147 @@ async function withServer(app: express.Express, run: (url: string) => Promise<vo
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }
 }
+
+test("canonical www redirects do not create an apex/www loop", async () => {
+  const oldNodeEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = "production";
+  try {
+    const check = (host: string, proto: string) => {
+      let redirect: { status: number; location: string } | undefined;
+      let continued = false;
+      enforceHttps(
+        { headers: { host, "x-forwarded-proto": proto }, url: "/api/health?check=1" } as any,
+        { redirect: (status: number, location: string) => { redirect = { status, location }; } } as any,
+        () => { continued = true; },
+      );
+      return { redirect, continued };
+    };
+
+    assert.deepEqual(check("www.tuwaiqassociation.sa", "https"), { redirect: undefined, continued: true });
+    assert.deepEqual(check("tuwaiqassociation.sa", "https"), {
+      redirect: { status: 301, location: "https://www.tuwaiqassociation.sa/api/health?check=1" },
+      continued: false,
+    });
+    assert.deepEqual(check("www.tuwaiqassociation.sa", "http"), {
+      redirect: { status: 301, location: "https://www.tuwaiqassociation.sa/api/health?check=1" },
+      continued: false,
+    });
+  } finally {
+    if (oldNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = oldNodeEnv;
+  }
+});
+
+test("public base URLs and settings keep canonical hosts and private fields", () => {
+  assert.equal(
+    getPublicBaseUrl("https://tuwaiqassociation.sa/nested?secret=no"),
+    "https://www.tuwaiqassociation.sa",
+  );
+  assert.equal(
+    getPublicBaseUrl("https://preview.example.test/path"),
+    "https://preview.example.test",
+  );
+
+  const publicSettings = pickPublicSettings({
+    associationName: "جمعية تجريبية",
+    enableRajhiPayment: true,
+    facebookPixelId: "public-pixel-id",
+    rajhiTranportalPassword: "must-not-leak",
+    rajhiResourceKey: "must-not-leak",
+    facebookCAPIToken: "must-not-leak",
+    vapidPrivateKey: "must-not-leak",
+  });
+  assert.deepEqual(publicSettings, {
+    associationName: "جمعية تجريبية",
+    enableRajhiPayment: true,
+    facebookPixelId: "public-pixel-id",
+  });
+  assert.equal(JSON.stringify(publicSettings).includes("must-not-leak"), false);
+});
+
+test("repeated donation status updates use a single atomic status transition", async () => {
+  const originalFindOneAndUpdate = DonationModel.findOneAndUpdate;
+  const originalFindOne = DonationModel.findOne;
+  let currentStatus = "pending";
+  let transitionAttempts = 0;
+
+  (DonationModel as any).findOneAndUpdate = async (filter: any, update: any) => {
+    transitionAttempts++;
+    assert.deepEqual(filter, { _id: "test-donation-id", status: { $ne: "failed" } });
+    if (currentStatus === update.$set.status) return null;
+    const before = { _id: "test-donation-id", status: currentStatus };
+    currentStatus = update.$set.status;
+    return before;
+  };
+  (DonationModel as any).findOne = async () => ({ _id: "test-donation-id", status: currentStatus });
+
+  try {
+    const first = await updateDonationStatus({ _id: "test-donation-id" }, "failed");
+    const duplicate = await updateDonationStatus({ _id: "test-donation-id" }, "failed");
+    assert.equal(first?.status, "failed");
+    assert.equal(duplicate?.status, "failed");
+    assert.equal(transitionAttempts, 2);
+  } finally {
+    (DonationModel as any).findOneAndUpdate = originalFindOneAndUpdate;
+    (DonationModel as any).findOne = originalFindOne;
+  }
+});
+
+test("Rajhi callback requires encrypted provider data and ignores simulation claims", () => {
+  const key = "12345678901234567890123456789012";
+  const simulated = verifyRajhiCallback(
+    { TrxToken: "SIMULATED", Response: "A", OrderID: "test-order-id" },
+    key,
+  );
+  assert.equal(simulated.valid, false);
+  assert.equal(simulated.successful, false);
+
+  const trandata = aesEncryptVariant(
+    JSON.stringify([{ result: "CAPTURED", trackId: "test-order-id", paymentId: "test-payment-id", amt: "12.00" }]),
+    key,
+    "aes-256-cbc",
+  );
+  const verified = verifyRajhiCallback({ trandata }, key);
+  assert.equal(verified.valid, true);
+  assert.equal(verified.successful, true);
+  assert.equal(verified.orderId, "test-order-id");
+  assert.equal(verified.amount, 12);
+});
+
+test("payment result screen trusts persisted status, not a success query parameter", async () => {
+  const source = await readFile(new URL("../client/src/pages/PaymentResult.tsx", import.meta.url), "utf8");
+  assert.match(source, /if \(!paymentConfirmed\) return;/);
+  assert.doesNotMatch(source, /urlStatus\s*===\s*["']success["']/);
+});
+
+test("Rajhi payment initiation redirects through the provider without a live request", async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedRequest: { url: string; body: string } | undefined;
+  globalThis.fetch = (async (input: any, init?: RequestInit) => {
+    capturedRequest = { url: String(input), body: String(init?.body || "") };
+    return new Response(JSON.stringify([{
+      status: "1",
+      result: "test-payment-id:https://digitalpayments.alrajhibank.com.sa/pg/paymentpage.htm",
+    }]), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+
+  try {
+    const payment = await initiateRajhiPayment({
+      tranportalId: "test-portal-id",
+      tranportalPassword: "test-only-password",
+      resourceKey: "12345678901234567890123456789012",
+      amountSAR: 12,
+      orderId: "test-order-id",
+      approvalUrl: "https://tuwaiqassociation.sa/api/donations/rajhi-callback",
+      errorUrl: "https://tuwaiqassociation.sa/api/donations/rajhi-callback",
+    });
+    assert.equal(payment.redirectUrl, "https://digitalpayments.alrajhibank.com.sa/pg/paymentpage.htm?PaymentID=test-payment-id");
+    assert.equal(capturedRequest?.url, "https://digitalpayments.alrajhibank.com.sa/pg/payment/hosted.htm");
+    assert.equal(capturedRequest?.body.includes("test-only-password"), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 
 test("deployment lockfiles do not depend on private registry hosts", async () => {
   for (const filename of ["../package-lock.json", "../artifacts/mockup-sandbox/package-lock.json"]) {

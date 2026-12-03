@@ -30,7 +30,7 @@ function PaymentCallbacksCard() {
             <div>
               <CardTitle className="text-base">سجلات بوابة الدفع (Callbacks)</CardTitle>
               <CardDescription className="text-xs mt-0.5">
-                كل استجابة تُرسلها بوابة الراجحي إلى خادمنا بعد كل محاولة دفع — للتشخيص والمتابعة
+                بيانات تقنية محدودة للتشخيص فقط؛ لا تُعرض بيانات الدفع المشفرة أو معلومات المتبرعين
               </CardDescription>
             </div>
           </div>
@@ -69,28 +69,16 @@ function PaymentCallbacksCard() {
                     <span className="font-bold text-gray-700">{new Date(cb.receivedAt).toLocaleString("ar-SA")}</span>
                     <div className="flex gap-1.5">
                       <Badge variant="outline" className="text-[10px] h-4">{cb.method}</Badge>
-                      {cb.trandataLength > 0 ? (
-                        <Badge className="text-[10px] h-4 bg-blue-100 text-blue-800 border-blue-200">trandata: {cb.trandataLength} chars</Badge>
+                      {cb.hasEncryptedData ? (
+                        <Badge className="text-[10px] h-4 bg-blue-100 text-blue-800 border-blue-200">بيانات مشفرة: {cb.encryptedDataLength} حرف</Badge>
                       ) : (
-                        <Badge className="text-[10px] h-4 bg-amber-100 text-amber-800 border-amber-200">بدون trandata</Badge>
+                        <Badge className="text-[10px] h-4 bg-amber-100 text-amber-800 border-amber-200">لا توجد حمولة مشفرة</Badge>
                       )}
                     </div>
                   </div>
                   <div className="text-[11px] text-gray-500">Content-Type: {cb.contentType || "—"}</div>
                   <div className="text-[11px] text-gray-500">الحقول: [{cb.bodyKeys?.join(", ") || "—"}]</div>
-                  {Object.keys(cb.bodyWithoutTrandata || {}).length > 0 && (
-                    <div className="bg-white border rounded p-2 text-[11px] text-gray-700 break-all">
-                      <span className="font-bold text-gray-500">البيانات الأخرى: </span>
-                      {JSON.stringify(cb.bodyWithoutTrandata, null, 2)}
-                    </div>
-                  )}
-                  {cb.trandataPreview && (
-                    <div className="bg-white border rounded p-2 text-[11px] text-purple-800 break-all">
-                      <span className="font-bold text-gray-500">trandata (أول 300 حرف): </span>
-                      {cb.trandataPreview}
-                      {cb.trandataLength > 300 ? "…" : ""}
-                    </div>
-                  )}
+                  <div className="text-[11px] text-gray-500">حجم الطلب: {cb.bodyBytes || 0} بايت</div>
                 </div>
               ))}
             </div>
@@ -147,9 +135,9 @@ export default function AdminSettings() {
   const [showSecretKey, setShowSecretKey] = useState(false);
 
   const { data: settings, isLoading } = useQuery<any>({
-    queryKey: ["/api/settings"],
+    queryKey: ["/api/admin/settings"],
     queryFn: async () => {
-      const res = await fetch("/api/settings");
+      const res = await fetch("/api/admin/settings", { credentials: "include" });
       if (!res.ok) return {};
       return res.json();
     },
@@ -163,7 +151,7 @@ export default function AdminSettings() {
 
   const saveMutation = useMutation({
     mutationFn: async () => {
-      const res = await fetch("/api/settings", {
+      const res = await fetch("/api/admin/settings", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
@@ -172,7 +160,7 @@ export default function AdminSettings() {
       if (!res.ok) throw new Error("Failed to save");
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/settings"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/settings"] });
       toast({ title: "✓ تم حفظ الإعدادات بنجاح" });
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
