@@ -23,6 +23,20 @@ async function withServer(app: express.Express, run: (url: string) => Promise<vo
   }
 }
 
+test("deployment lockfiles do not depend on private registry hosts", async () => {
+  for (const filename of ["../package-lock.json", "../artifacts/mockup-sandbox/package-lock.json"]) {
+    const lock = JSON.parse(await readFile(new URL(filename, import.meta.url), "utf8"));
+    let resolvedCount = 0;
+    for (const [name, entry] of Object.entries(lock.packages) as [string, any][]) {
+      if (!entry.resolved?.startsWith("http")) continue;
+      const host = new URL(entry.resolved).hostname;
+      assert.equal(host.endsWith(".internal"), false, `${filename}: ${name} uses an internal-only registry`);
+      resolvedCount++;
+    }
+    assert.ok(resolvedCount > 0, `${filename} should retain resolved package URLs`);
+  }
+});
+
 test("confirmed services, binding, and public routing remain consistent", async () => {
   const config = JSON.parse(await readFile(new URL("../vercel.json", import.meta.url), "utf8"));
   assert.deepEqual(Object.keys(config.services), ["app", "api", "mockup-sandbox"]);

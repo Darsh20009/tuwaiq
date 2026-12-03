@@ -14,3 +14,9 @@ Use an external scheduler for this app's Vercel payment-maintenance endpoints.
 **Why:** The user explicitly chose external scheduling when confirming the service names, public routes, and runtime binding.
 
 **How to apply:** Keep Vercel's top-level cron configuration absent unless the scheduling decision is changed. Preserve the authenticated job endpoints and document the external scheduler's required frequencies and secret header.
+
+Keep dependency download URLs portable when publishing outside Replit.
+
+**Why:** Package operations in this environment can persist private registry URLs into lockfiles. An actual Vercel build could not resolve that internal host even though dependency installation and all builds worked inside Replit.
+
+**How to apply:** After package changes, check both service lockfiles before pushing. Normalize internal registry prefixes to public npm tarball URLs without changing versions or integrity hashes; keep the development package firewall enabled.

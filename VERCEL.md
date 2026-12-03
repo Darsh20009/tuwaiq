@@ -168,6 +168,19 @@ by the deployment adapter.
 - Verify sign-in, role-restricted screens, payment callbacks and email with
   test accounts/providers before enabling production payment jobs.
 
+## Dependency download failures
+
+If a build reports `ENOTFOUND package-firewall.replit.internal`, a lockfile
+contains registry URLs that are only accessible inside Replit. Both the root
+and sandbox lockfiles must use portable npm tarball URLs for external builds.
+Normalize only the registry URL prefix to `https://registry.npmjs.org/`,
+preserving each package's version and integrity hash. Do not disable the
+development package firewall or delete the lockfiles.
+
+The `deployment lockfiles` regression test checks both files for internal-only
+hosts. After pushing the fix, start a new Vercel build from the updated commit;
+do not retry an older deployment's source snapshot.
+
 References:
 - https://vercel.com/docs/services
 - https://vercel.com/docs/services/bindings
