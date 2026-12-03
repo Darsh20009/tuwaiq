@@ -213,7 +213,7 @@ function formatBytes(bytes: number) {
 }
 
 function UploadCard({
-  platform, label, icon: Icon, accent, accept, fileInfo, onUploadDone,
+  platform, label, icon: Icon, accent, accept, fileInfo, onUploadDone, maxUploadBytes,
 }: {
   platform: "android" | "ios";
   label: string;
@@ -221,6 +221,7 @@ function UploadCard({
   accent: string;
   accept: string;
   fileInfo: any;
+  maxUploadBytes?: number | null;
   onUploadDone: () => void;
 }) {
   const { toast } = useToast();
@@ -230,6 +231,14 @@ function UploadCard({
   const [uploading, setUploading] = useState(false);
 
   const upload = async (file: File) => {
+    if (maxUploadBytes && file.size > maxUploadBytes) {
+      toast({
+        title: "الملف يتجاوز حد الاستضافة",
+        description: `الحد الأقصى على هذا النشر ${formatBytes(maxUploadBytes)}. الملفات الأكبر تتطلب رفعاً مباشراً إلى تخزين خارجي.`,
+        variant: "destructive",
+      });
+      return;
+    }
     setUploading(true);
     const fd = new FormData();
     fd.append("file", file);
@@ -338,12 +347,17 @@ function UploadCard({
 }
 
 function AppFilesUploadPanel() {
-  const { data: fileInfo, refetch } = useQuery<{ android: any; ios: any }>({
+  const { data: fileInfo, refetch } = useQuery<{ android: any; ios: any; maxUploadBytes?: number | null }>({
     queryKey: ["/api/app-files/info"],
   });
 
   return (
     <div className="space-y-4">
+      {fileInfo?.maxUploadBytes && (
+        <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          حد الرفع على هذا النشر {formatBytes(fileInfo.maxUploadBytes)}. لملفات التطبيقات والفيديو الأكبر، يلزم إعداد رفع مباشر إلى تخزين خارجي.
+        </p>
+      )}
       <Card className="border-emerald-200 bg-emerald-50/60">
         <CardContent className="pt-4 pb-3">
           <div className="flex items-start gap-3">
@@ -368,6 +382,7 @@ function AppFilesUploadPanel() {
           accent="#01875f"
           accept=".apk,.aab"
           fileInfo={fileInfo?.android}
+          maxUploadBytes={fileInfo?.maxUploadBytes}
           onUploadDone={refetch}
         />
         <UploadCard
@@ -377,6 +392,7 @@ function AppFilesUploadPanel() {
           accent="#555555"
           accept=".ipa"
           fileInfo={fileInfo?.ios}
+          maxUploadBytes={fileInfo?.maxUploadBytes}
           onUploadDone={refetch}
         />
       </div>

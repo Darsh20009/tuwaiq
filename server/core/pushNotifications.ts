@@ -30,7 +30,7 @@ async function loadOrGenerateVapidKeys(): Promise<{ publicKey: string; privateKe
   }
 }
 
-async function initVapid() {
+export async function initVapid() {
   try {
     const publicKey = process.env.VAPID_PUBLIC_KEY;
     const privateKey = process.env.VAPID_PRIVATE_KEY;
@@ -64,8 +64,7 @@ async function initVapid() {
   }
 }
 
-// Initialize after DB is ready (slight delay to allow DB connection)
-setTimeout(initVapid, 3000);
+// Initialized explicitly after MongoDB connects, including cold function starts.
 
 export function getVapidPublicKey(): string | null {
   return vapidPublicKey;

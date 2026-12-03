@@ -1,6 +1,7 @@
 # جمعية طويق للخدمات الإنسانية — منصة متكاملة
 
 ## Running on Replit
+- Vercel multi-service deployment is configured separately in `vercel.json`; see `VERCEL.md` for routing, runtime bindings, required secrets, upload limits, and scheduler setup. The Replit run workflow is unchanged.
 - Install dependencies using the existing `package-lock.json`.
 - Required Replit Secrets: `MONGODB_URI` and `SESSION_SECRET`. Use a dedicated development MongoDB database, not the live donations database: startup enables recurring-payment jobs and donation-status maintenance.
 - Run the existing **Start application** workflow (`npm run dev` equivalent). Express serves the API and Vite frontend together on `0.0.0.0:5000`; Vite already allows Replit preview hosts.

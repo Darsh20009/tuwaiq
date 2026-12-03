@@ -38,6 +38,14 @@ import { generateCertificatePDF, generateInvoicePDF } from "./pdf";
 import { initiateRajhiPayment, verifyRajhiCallback } from "./rajhi";
 import { updateDonationStatus as confirmDonationStatus } from "./modules/donations/donations.service";
 import { fireNotifyAdmins } from "./core/notifications";
+import {
+  mongoUploadStorage,
+  uploadFileLimit,
+  serveStoredUpload,
+  findStoredUpload,
+  deleteStoredUpload,
+  uploadBucket,
+} from "./core/uploadStorage";
 
 // Simple in-memory rate limiter for sensitive endpoints
 const resetRateLimits = new Map<string, { count: number; resetAt: number }>();
@@ -57,24 +65,16 @@ const scryptAsync = promisify(scrypt);
 
 // Configure multer for file uploads
 const uploadDir = path.join(process.cwd(), "uploads");
-if (!fs.existsSync(uploadDir)) {
+if (process.env.VERCEL !== "1" && !fs.existsSync(uploadDir)) {
   fs.mkdirSync(uploadDir);
 }
 
-const storage_multer = multer.diskStorage({
-  destination: function (req, file, cb) {
-    cb(null, uploadDir);
-  },
-  filename: function (req, file, cb) {
-    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-    cb(null, uniqueSuffix + path.extname(file.originalname));
-  }
-});
+const storage_multer = mongoUploadStorage();
 
-const upload = multer({ storage: storage_multer });
+const upload = multer({ storage: storage_multer, limits: { fileSize: uploadFileLimit } });
 
 // Memory-based multer for MongoDB storage (persistent across restarts)
-const memoryUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+const memoryUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: Math.min(uploadFileLimit, 10 * 1024 * 1024) } });
 
 async function hashPassword(password: string) {
   const salt = randomBytes(16).toString("hex");
@@ -2220,8 +2220,9 @@ export async function registerRoutes(
       const { id } = req.params;
       const item = await sliderItemsCollection.findOne({ _id: new ObjectId(String(id)) });
       if (item?.mediaUrl?.startsWith("/uploads/")) {
+        await deleteStoredUpload(item.mediaUrl.slice("/uploads/".length));
         const filePath = path.join(process.cwd(), item.mediaUrl);
-        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+        if (process.env.VERCEL !== "1" && fs.existsSync(filePath)) fs.unlinkSync(filePath);
       }
       await sliderItemsCollection.deleteOne({ _id: new ObjectId(String(id)) });
       res.json({ success: true });
@@ -2231,7 +2232,11 @@ export async function registerRoutes(
   });
 
   // ==================== FILE UPLOAD ====================
-  app.use("/uploads", express.static(uploadDir));
+  app.use("/uploads", serveStoredUpload);
+  if (process.env.VERCEL !== "1") {
+    app.use("/uploads", express.static(uploadDir));
+    app.use("/uploads/cases", express.static(path.join(process.cwd(), "client/public/uploads/cases")));
+  }
 
   // Upload endpoint: saves to MongoDB for persistence across restarts
   app.post("/api/upload", memoryUpload.single("file"), async (req, res) => {
@@ -3333,20 +3338,17 @@ export async function registerRoutes(
 
   // ─── App Files Upload / Download ────────────────────────────────────────────
   const APP_FILES_DIR = path.resolve("uploads/app-files");
-  if (!fs.existsSync(APP_FILES_DIR)) fs.mkdirSync(APP_FILES_DIR, { recursive: true });
+  if (process.env.VERCEL !== "1" && !fs.existsSync(APP_FILES_DIR)) fs.mkdirSync(APP_FILES_DIR, { recursive: true });
 
-  const appFileStorage = multer.diskStorage({
-    destination: (_req, _file, cb) => cb(null, APP_FILES_DIR),
-    filename: (_req, file, cb) => {
+  const appFileStorage = mongoUploadStorage("app-files/", file => {
       const ext = path.extname(file.originalname).toLowerCase();
-      const platform = ext === ".apk" ? "android" : "ios";
-      cb(null, `tuwaiq-${platform}${ext}`);
-    },
+      const platform = ext === ".ipa" ? "ios" : "android";
+      return `tuwaiq-${platform}${ext}`;
   });
 
   const appFileUpload = multer({
     storage: appFileStorage,
-    limits: { fileSize: 200 * 1024 * 1024 },
+    limits: { fileSize: uploadFileLimit },
     fileFilter: (_req, file, cb) => {
       const ext = path.extname(file.originalname).toLowerCase();
       if ([".apk", ".ipa", ".aab"].includes(ext)) cb(null, true);
@@ -3354,11 +3356,22 @@ export async function registerRoutes(
     },
   });
 
-  function getFileInfo(platform: "android" | "ios") {
+  async function getFileInfo(platform: "android" | "ios") {
     const exts = platform === "android" ? [".apk", ".aab"] : [".ipa"];
     for (const ext of exts) {
+      const stored = await findStoredUpload(`app-files/tuwaiq-${platform}${ext}`);
+      if (stored) {
+        return {
+          exists: true,
+          filename: `tuwaiq-${platform}${ext}`,
+          size: stored.length,
+          uploadedAt: stored.uploadDate.toISOString(),
+          ext,
+          storedId: stored._id,
+        };
+      }
       const filePath = path.join(APP_FILES_DIR, `tuwaiq-${platform}${ext}`);
-      if (fs.existsSync(filePath)) {
+      if (process.env.VERCEL !== "1" && fs.existsSync(filePath)) {
         const stat = fs.statSync(filePath);
         return {
           exists: true,
@@ -3390,19 +3403,20 @@ export async function registerRoutes(
     });
   });
 
-  app.get("/api/app-files/info", (req: Request, res: Response) => {
+  app.get("/api/app-files/info", async (req: Request, res: Response) => {
     res.json({
-      android: getFileInfo("android"),
-      ios: getFileInfo("ios"),
+      android: await getFileInfo("android"),
+      ios: await getFileInfo("ios"),
+      maxUploadBytes: process.env.VERCEL === "1" ? uploadFileLimit : null,
     });
   });
 
-  app.get("/api/app-files/download/:platform", (req: Request, res: Response) => {
+  app.get("/api/app-files/download/:platform", async (req: Request, res: Response) => {
     const { platform } = req.params;
     if (platform !== "android" && platform !== "ios") {
       return res.status(400).json({ message: "منصة غير صحيحة" });
     }
-    const info = getFileInfo(platform as "android" | "ios");
+    const info = await getFileInfo(platform as "android" | "ios");
     if (!info.exists || !info.filename) {
       return res.status(404).json({ message: "الملف غير موجود بعد" });
     }
@@ -3412,18 +3426,24 @@ export async function registerRoutes(
       : "application/octet-stream";
     res.setHeader("Content-Disposition", `attachment; filename="${info.filename}"`);
     res.setHeader("Content-Type", mimeType);
+    if ("storedId" in info && info.storedId) {
+      uploadBucket.openDownloadStream(info.storedId).on("error", () => res.destroy()).pipe(res);
+      return;
+    }
     res.sendFile(filePath);
   });
 
-  app.delete("/api/admin/app-files/:platform", (req: Request, res: Response) => {
+  app.delete("/api/admin/app-files/:platform", async (req: Request, res: Response) => {
     if (!(req as any).isAuthenticated?.() || !["admin", "superadmin"].includes((req as any).user?.role)) {
       return res.status(403).json({ message: "غير مصرح" });
     }
     const { platform } = req.params;
     if (platform !== "android" && platform !== "ios") return res.status(400).json({ message: "منصة غير صحيحة" });
-    const info = getFileInfo(platform as "android" | "ios");
+    const info = await getFileInfo(platform as "android" | "ios");
     if (!info.exists || !info.filename) return res.status(404).json({ message: "الملف غير موجود" });
-    fs.unlinkSync(path.join(APP_FILES_DIR, info.filename));
+    await deleteStoredUpload(`app-files/${info.filename}`);
+    const localPath = path.join(APP_FILES_DIR, info.filename);
+    if (process.env.VERCEL !== "1" && fs.existsSync(localPath)) fs.unlinkSync(localPath);
     res.json({ message: "تم الحذف" });
   });
 

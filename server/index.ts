@@ -39,6 +39,11 @@ import casesRoutes from "./modules/cases/cases.routes";
 import { setupWebSocket } from "./core/websocket";
 import { createSEOMiddleware, registerSEORoutes, registerSitemapRoute } from "./seo";
 import { db } from "./db";
+import { frontendProxy } from "./core/frontendProxy";
+import { registerCron } from "./core/cron";
+import { initVapid } from "./core/pushNotifications";
+
+const isVercel = process.env.VERCEL === "1";
 
 // ── Global crash-guards: prevent unhandled errors from killing the server ──────
 process.on("uncaughtException", (err) => {
@@ -48,7 +53,7 @@ process.on("unhandledRejection", (reason) => {
   console.error("[FATAL] unhandledRejection — keeping server alive:", reason);
 });
 
-const app = express();
+export const app = express();
 app.set("trust proxy", 1);
 const httpServer = createServer(app);
 
@@ -201,23 +206,11 @@ export function log(message: string, source = "express") {
 app.use((req, res, next) => {
   const start = Date.now();
   const path = req.path;
-  let capturedJsonResponse: Record<string, any> | undefined = undefined;
-
-  const originalResJson = res.json;
-  res.json = function (bodyJson, ...args) {
-    capturedJsonResponse = bodyJson;
-    return originalResJson.apply(res, [bodyJson, ...args]);
-  };
-
   res.on("finish", () => {
     const duration = Date.now() - start;
     if (path.startsWith("/api")) {
-      let logLine = `${req.method} ${path} ${res.statusCode} in ${duration}ms`;
-      if (capturedJsonResponse) {
-        logLine += ` :: ${JSON.stringify(capturedJsonResponse)}`;
-      }
-
-      log(logLine);
+      // Response bodies can contain credentials and personal information.
+      log(`${req.method} ${path} ${res.statusCode} in ${duration}ms`);
     }
   });
 
@@ -230,7 +223,14 @@ app.get("/api/health", (_req, res) => {
   res.status(200).json({ status: _dbReady ? "ok" : "starting", ts: Date.now() });
 });
 
-(async () => {
+app.get("/api/runtime", (_req, res) => {
+  res.json({
+    websocket: !isVercel,
+    maxUploadBytes: isVercel ? 4 * 1024 * 1024 : null,
+  });
+});
+
+export async function initializeApplication() {
   const port = parseInt(process.env.PORT || "5000", 10);
 
   // =====================
@@ -293,11 +293,12 @@ app.get("/api/health", (_req, res) => {
   app.use("/api", casesRoutes);
 
   // Setup WebSocket
-  setupWebSocket(httpServer);
+  if (!isVercel) setupWebSocket(httpServer);
 
   // ── Connect to MongoDB (required for routes below) ─────────────────────────
   await connectToMongo();
   await connectMongoose();
+  await initVapid();
   _dbReady = true;
 
   // =====================
@@ -307,49 +308,70 @@ app.get("/api/health", (_req, res) => {
   registerSEORoutes(app, db);
   registerSitemapRoute(app, db);
 
-  // [PCI DSS 6.2.4] Sanitized error handler — never expose stack traces or internals
-  app.use(sanitizeErrors);
+  registerCron(app, "recurring", runRecurringScheduler);
+  registerCron(app, "expire-payments", expireStalePendingPayments);
+  registerCron(app, "recover-payments", autoRecoverPendingRajhi);
 
-  if (process.env.NODE_ENV === "production") {
+  if (isVercel) {
+    app.use(frontendProxy);
+  } else if (process.env.NODE_ENV === "production") {
     serveStatic(app);
   } else {
     const { setupVite } = await import("./vite");
     await setupVite(httpServer, app);
   }
 
+  // [PCI DSS 6.2.4] Sanitized error handler — never expose stack traces or internals
+  app.use((error: any, _req: Request, res: Response, next: NextFunction) => {
+    if (error?.code === "LIMIT_FILE_SIZE") {
+      res.status(413).json({ message: "File exceeds this deployment's upload size limit" });
+      return;
+    }
+    next(error);
+  });
+  app.use(sanitizeErrors);
+
   // ── Start listening — after ALL middleware & routes are registered ─────────
   // keepAliveTimeout/headersTimeout MUST be set before listen().
   // Render recommends ≥120s; headersTimeout MUST be > keepAliveTimeout.
   httpServer.keepAliveTimeout = 120_000;
   httpServer.headersTimeout  = 121_000;
-  httpServer.listen({ port, host: "0.0.0.0", reusePort: true }, () => {
-    log(`serving on port ${port}`);
-  });
+  if (!isVercel) {
+    httpServer.listen({ port, host: "0.0.0.0", reusePort: true }, () => {
+      log(`serving on port ${port}`);
+    });
+  }
 
   // ── Recurring Donations Scheduler ─────────────────────────────────────────
   // Runs every hour: generates Al Rajhi payment links for due recurring donations
   // and emails them automatically to donors.
   const RECURRING_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
-  const runRecurringScheduler = async () => {
+  async function runRecurringScheduler() {
     try {
       const { processed, errors } = await processDueRecurring();
       if (processed > 0 || errors > 0) {
         log(`[Recurring Scheduler] processed=${processed} errors=${errors}`);
       }
+      if (errors) throw new Error("Some recurring donations could not be processed");
+      return { processed, errors };
     } catch (err: any) {
       console.error("[Recurring Scheduler] unexpected error:", err.message);
+      throw err;
     }
-  };
+  }
   // Run once on startup (catches any missed charges), then every hour
-  setTimeout(runRecurringScheduler, 30_000);
-  setInterval(runRecurringScheduler, RECURRING_INTERVAL_MS);
+  if (!isVercel) {
+    const run = () => { void runRecurringScheduler().catch(() => {}); };
+    setTimeout(run, 30_000);
+    setInterval(run, RECURRING_INTERVAL_MS);
+  }
 
   // ── Expire stale pending payments after 3 hours ──────────────────────────
   // IMPORTANT: We ONLY auto-expire donations where the donor never reached Al Rajhi's
   // payment page (rajhiRef is absent/null/empty). If rajhiRef IS set, the donor was
   // redirected to the gateway and money may have been captured — we NEVER auto-fail
   // those. Admins can recover them via the batch-recovery tool.
-  const expireStalePendingPayments = async () => {
+  async function expireStalePendingPayments() {
     try {
       const threeHoursAgo = new Date(Date.now() - 3 * 60 * 60 * 1000);
       const result = await db.collection("donations").updateMany(
@@ -374,11 +396,15 @@ app.get("/api/health", (_req, res) => {
       }
     } catch (err: any) {
       console.error("[Payment Expiry] Error:", err.message);
+      throw err;
     }
-  };
+  }
   // Run once 5 minutes after startup, then every 30 minutes
-  setTimeout(expireStalePendingPayments, 5 * 60 * 1000);
-  setInterval(expireStalePendingPayments, 30 * 60 * 1000);
+  if (!isVercel) {
+    const run = () => { void expireStalePendingPayments().catch(() => {}); };
+    setTimeout(run, 5 * 60 * 1000);
+    setInterval(run, 30 * 60 * 1000);
+  }
   // ──────────────────────────────────────────────────────────────────────────
 
   // ── Auto-recovery: inquiry on stuck pending Rajhi donations ──────────────
@@ -386,7 +412,7 @@ app.get("/api/health", (_req, res) => {
   // this cron queries the gateway directly for every pending Rajhi donation
   // older than 8 minutes and auto-confirms it if payment was captured.
   // This means no donation can stay stuck in PENDING forever — they self-recover.
-  const autoRecoverPendingRajhi = async () => {
+  async function autoRecoverPendingRajhi() {
     try {
       const s = await db.collection("settings").findOne({}) as any;
       const tId  = s?.rajhiTranportalId       || process.env.RAJHI_TRANPORTAL_ID || "";
@@ -398,7 +424,7 @@ app.get("/api/health", (_req, res) => {
       const stuckDonations = await db.collection("donations").find({
         status: "pending",
         paymentMethod: "rajhi",
-        rajhiRef: { $exists: true, $ne: null, $ne: "" },
+        rajhiRef: { $exists: true, $nin: [null, ""] },
         createdAt: { $lt: eightMinutesAgo },
       }).limit(20).toArray();
 
@@ -432,10 +458,21 @@ app.get("/api/health", (_req, res) => {
       }
     } catch (err: any) {
       console.error("[Auto-Recovery] Cron error:", err.message);
+      throw err;
     }
-  };
+  }
   // Run first time 2 minutes after startup, then every 10 minutes
-  setTimeout(autoRecoverPendingRajhi, 2 * 60 * 1000);
-  setInterval(autoRecoverPendingRajhi, 10 * 60 * 1000);
+  if (!isVercel) {
+    const run = () => { void autoRecoverPendingRajhi().catch(() => {}); };
+    setTimeout(run, 2 * 60 * 1000);
+    setInterval(run, 10 * 60 * 1000);
+  }
   // ──────────────────────────────────────────────────────────────────────────
-})();
+}
+
+if (!isVercel) {
+  initializeApplication().catch(() => {
+    console.error("[Startup] Application initialization failed");
+    process.exit(1);
+  });
+}

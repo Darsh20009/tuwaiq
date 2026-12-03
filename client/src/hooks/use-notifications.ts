@@ -20,6 +20,10 @@ export function useNotifications() {
   const wsRef = useRef<WebSocket | null>(null);
   const [liveNotif, setLiveNotif] = useState<any | null>(null);
   const [, navigate] = useLocation();
+  const { data: runtime } = useQuery<{ websocket: boolean }>({
+    queryKey: ["/api/runtime"],
+    staleTime: Infinity,
+  });
 
   // ── Fetch notifications from DB ───────────────────────────────────────────
   const { data } = useQuery<{ data: any[]; unread: number; total: number }>({
@@ -30,7 +34,7 @@ export function useNotifications() {
       if (!res.ok) return { data: [], unread: 0, total: 0 };
       return res.json();
     },
-    refetchInterval: 60_000,
+    refetchInterval: runtime?.websocket === false ? 15_000 : 60_000,
   });
 
   const markRead = useMutation({
@@ -53,7 +57,7 @@ export function useNotifications() {
 
   // ── WebSocket — real-time in-app notifications ────────────────────────────
   useEffect(() => {
-    if (!user) return;
+    if (!user || runtime?.websocket !== true) return;
     const userId = (user as any)._id || (user as any).id;
     if (!userId) return;
 
@@ -75,7 +79,28 @@ export function useNotifications() {
     ws.onclose = () => {};
 
     return () => { ws.close(); };
+  }, [user, runtime?.websocket]);
+
+  // Serverless instances do not share WebSocket connections. Polling reads the
+  // same persisted notifications and still triggers the live notification UI.
+  const seenNotifications = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    seenNotifications.current = null;
   }, [user]);
+  useEffect(() => {
+    if (runtime?.websocket !== false || !data?.data) return;
+    const ids = data.data.map(item => String(item._id || item.id));
+    if (seenNotifications.current) {
+      const newest = data.data.find(item =>
+        !item.read && !seenNotifications.current!.has(String(item._id || item.id)),
+      );
+      if (newest) setLiveNotif({ ...newest, notifType: newest.type, type: "notification" });
+    }
+    seenNotifications.current = new Set([
+      ...Array.from(seenNotifications.current || []),
+      ...ids,
+    ]);
+  }, [data, runtime?.websocket]);
 
   // ── Service Worker message handler (notificationclick → navigate) ─────────
   useEffect(() => {

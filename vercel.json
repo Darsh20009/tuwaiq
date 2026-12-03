@@ -1,0 +1,55 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "app": {
+      "root": ".",
+      "framework": "vite",
+      "buildCommand": "npm run build:client",
+      "outputDirectory": "dist/public",
+      "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }]
+    },
+    "api": {
+      "root": ".",
+      "framework": "express",
+      "entrypoint": "server/vercel.ts",
+      "devCommand": "npm run dev:api",
+      "buildCommand": "npm run build:api",
+      "functions": {
+        "server/vercel.ts": {
+          "maxDuration": 300,
+          "includeFiles": "server/fonts/**",
+          "excludeFiles": "{artifacts/**,attached_assets/**,tests/**,node_modules/{vite,@vitejs,@replit,typescript,vercel,esbuild}/**}"
+        }
+      },
+      "bindings": [
+        {
+          "type": "service",
+          "service": "app",
+          "format": "url",
+          "env": "FRONTEND_URL"
+        }
+      ]
+    },
+    "mockup-sandbox": {
+      "root": "artifacts/mockup-sandbox",
+      "framework": "vite",
+      "buildCommand": "npm run build",
+      "outputDirectory": "dist"
+    }
+  },
+  "rewrites": [
+    { "source": "/__mockup", "destination": { "service": "api" } },
+    { "source": "/__mockup/(.*)", "destination": { "service": "api" } },
+    { "source": "/api/(.*)", "destination": { "service": "api" } },
+    { "source": "/uploads/(.*)", "destination": { "service": "api" } },
+    { "source": "/assets/(.*)", "destination": { "service": "app" } },
+    { "source": "/images/(.*)", "destination": { "service": "app" } },
+    { "source": "/.well-known/(.*)", "destination": { "service": "app" } },
+    { "source": "/(.*)", "destination": { "service": "api" } }
+  ],
+  "crons": [
+    { "path": "/api/cron/recurring", "schedule": "0 * * * *" },
+    { "path": "/api/cron/expire-payments", "schedule": "*/30 * * * *" },
+    { "path": "/api/cron/recover-payments", "schedule": "*/10 * * * *" }
+  ]
+}

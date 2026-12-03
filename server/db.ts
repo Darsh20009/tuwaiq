@@ -25,7 +25,6 @@ export async function connectToMongo() {
     console.log("Connected to MongoDB successfully");
   } catch (error) {
     console.error("MongoDB connection error:", error);
-    // In production/Render, we might want to retry or handle this gracefully
-    // throw error; // Keep throwing to prevent app from starting with broken DB
+    throw error;
   }
 }

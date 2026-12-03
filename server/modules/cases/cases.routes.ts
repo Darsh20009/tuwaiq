@@ -2,8 +2,7 @@ import { Router, Request, Response } from "express";
 import { CaseForm, CaseSubmission } from "./cases.model";
 import { ai, AI_MODEL } from "../../core/ai";
 import multer from "multer";
-import path from "path";
-import fs from "fs";
+import { mongoUploadStorage, uploadFileLimit } from "../../core/uploadStorage";
 
 const router = Router();
 
@@ -13,18 +12,8 @@ const safeError = (res: Response, e: any) => {
   return res.status(500).json({ error: "خطأ داخلي — يرجى المحاولة مرة أخرى" });
 };
 
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => {
-    const dir = path.join(process.cwd(), "client/public/uploads/cases");
-    fs.mkdirSync(dir, { recursive: true });
-    cb(null, dir);
-  },
-  filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname);
-    cb(null, `case-${Date.now()}${ext}`);
-  },
-});
-const upload = multer({ storage, limits: { fileSize: 50 * 1024 * 1024 } });
+const storage = mongoUploadStorage("cases/");
+const upload = multer({ storage, limits: { fileSize: Math.min(uploadFileLimit, 50 * 1024 * 1024) } });
 
 function requireAuth(req: Request, res: Response, next: Function) {
   if (!req.isAuthenticated()) return res.status(401).json({ error: "غير مصرح" });

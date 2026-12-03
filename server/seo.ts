@@ -723,7 +723,9 @@ export function createSEOMiddleware(db: Db) {
     });
 
     res.setHeader("Content-Type", "text/html; charset=utf-8");
-    res.setHeader("Cache-Control", "public, max-age=3600, s-maxage=86400");
+    res.setHeader("Cache-Control", process.env.VERCEL === "1"
+      ? "private, no-store"
+      : "public, max-age=3600, s-maxage=86400");
     res.status(200).send(html);
     } catch (err) {
       // On any unexpected error, fall through to normal Express handling

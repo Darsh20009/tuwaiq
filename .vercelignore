@@ -1,0 +1,11 @@
+.agents
+.local
+.cache
+.config
+._*
+**/._*
+**/node_modules
+dist
+uploads
+client/public/uploads
+generated-artifacts

@@ -193,7 +193,7 @@ router.delete("/:id", requireAuth, async (req, res) => {
 // POST /api/recurring/process-due — admin-triggerable
 router.post("/process-due", async (req, res) => {
   const adminKey = req.headers["x-admin-key"];
-  if (adminKey !== process.env.JWT_SECRET) {
+  if (!process.env.JWT_SECRET || adminKey !== process.env.JWT_SECRET) {
     return res.status(403).json({ success: false, message: "غير مصرح" });
   }
   try {
