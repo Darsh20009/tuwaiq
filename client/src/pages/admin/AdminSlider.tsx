@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
-import { Trash2, Upload, Eye, EyeOff, Image, Film, Plus, X, GripVertical } from "lucide-react";
+import { Trash2, Upload, Eye, EyeOff, Image, Film, Plus, X, GripVertical, Pencil } from "lucide-react";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import type { SliderItem } from "@shared/schema";
 
@@ -133,10 +133,101 @@ function UploadDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-function SliderCard({ item, onDelete, onToggle }: {
+function EditSliderDialog({ item, onClose }: { item: SliderItem & { id: string }; onClose: () => void }) {
+  const { toast } = useToast();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [preview, setPreview] = useState<{ url: string; type: "image" | "video" }>({
+    url: item.mediaUrl,
+    type: item.mediaType,
+  });
+  const [form, setForm] = useState({
+    title: item.title || "",
+    subtitle: item.subtitle || "",
+    primaryLink: item.primaryLink || "/donate",
+    primaryLabel: item.primaryLabel || "تبرع الآن",
+    secondaryLink: item.secondaryLink || "",
+    secondaryLabel: item.secondaryLabel || "",
+    order: String(item.order ?? 0),
+    isActive: item.isActive ?? true,
+  });
+  const mutation = useMutation({
+    mutationFn: async () => {
+      const body = new FormData();
+      const file = fileRef.current?.files?.[0];
+      if (file) body.append("file", file);
+      Object.entries(form).forEach(([key, value]) => body.append(key, String(value)));
+      const response = await fetch(`/api/admin/slider/${item.id}`, {
+        method: "PUT",
+        body,
+        credentials: "include",
+      });
+      if (!response.ok) throw new Error((await response.json()).message || "فشل تحديث الشريحة");
+      return response.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/slider"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/slider"] });
+      toast({ title: "تم تحديث الشريحة" });
+      onClose();
+    },
+    onError: (error: Error) => toast({ title: "تعذر تحديث الشريحة", description: error.message, variant: "destructive" }),
+  });
+
+  const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setPreview({ url: URL.createObjectURL(file), type: file.type.startsWith("video/") ? "video" : "image" });
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60" dir="rtl">
+      <div className="mx-4 max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white shadow-2xl">
+        <div className="flex items-center justify-between border-b p-5">
+          <h2 className="text-lg font-bold">تعديل الشريحة</h2>
+          <button type="button" onClick={onClose} aria-label="إغلاق" className="text-gray-400 hover:text-gray-600"><X className="h-5 w-5" /></button>
+        </div>
+        <div className="space-y-4 p-5">
+          <div>
+            <Label className="mb-2 block">الوسائط الحالية — ارفع ملفاً بديلاً عند الحاجة</Label>
+            <div className="cursor-pointer rounded-xl border-2 border-dashed border-gray-200 p-4 text-center hover:border-primary" onClick={() => fileRef.current?.click()}>
+              {preview.type === "video"
+                ? <video src={preview.url} className="mx-auto max-h-40 rounded-lg" controls />
+                : <img src={preview.url} className="mx-auto max-h-40 rounded-lg object-contain" alt="معاينة البانر" />}
+            </div>
+            <input ref={fileRef} type="file" accept="image/*,video/*" className="hidden" onChange={handleFileChange} />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div><Label className="mb-1 block text-sm">العنوان</Label><Input value={form.title} onChange={(event) => setForm((prev) => ({ ...prev, title: event.target.value }))} /></div>
+            <div><Label className="mb-1 block text-sm">الترتيب</Label><Input type="number" value={form.order} onChange={(event) => setForm((prev) => ({ ...prev, order: event.target.value }))} /></div>
+          </div>
+          <div><Label className="mb-1 block text-sm">الوصف</Label><Input value={form.subtitle} onChange={(event) => setForm((prev) => ({ ...prev, subtitle: event.target.value }))} /></div>
+          <div className="grid grid-cols-2 gap-3">
+            <div><Label className="mb-1 block text-sm">رابط الزر الأول</Label><Input value={form.primaryLink} onChange={(event) => setForm((prev) => ({ ...prev, primaryLink: event.target.value }))} /></div>
+            <div><Label className="mb-1 block text-sm">نص الزر الأول</Label><Input value={form.primaryLabel} onChange={(event) => setForm((prev) => ({ ...prev, primaryLabel: event.target.value }))} /></div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div><Label className="mb-1 block text-sm">رابط الزر الثاني</Label><Input value={form.secondaryLink} onChange={(event) => setForm((prev) => ({ ...prev, secondaryLink: event.target.value }))} /></div>
+            <div><Label className="mb-1 block text-sm">نص الزر الثاني</Label><Input value={form.secondaryLabel} onChange={(event) => setForm((prev) => ({ ...prev, secondaryLabel: event.target.value }))} /></div>
+          </div>
+          <div className="flex items-center justify-between rounded-xl border p-3">
+            <Label htmlFor="edit-slider-active">إظهار الشريحة للزوار</Label>
+            <Switch id="edit-slider-active" checked={form.isActive} onCheckedChange={(isActive) => setForm((prev) => ({ ...prev, isActive }))} />
+          </div>
+        </div>
+        <div className="flex gap-3 border-t p-5">
+          <Button className="flex-1" onClick={() => mutation.mutate()} disabled={mutation.isPending}>{mutation.isPending ? "جارٍ الحفظ..." : "حفظ التعديلات"}</Button>
+          <Button variant="outline" onClick={onClose}>إلغاء</Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SliderCard({ item, onDelete, onToggle, onEdit }: {
   item: SliderItem & { id: string };
   onDelete: (id: string) => void;
   onToggle: (id: string) => void;
+  onEdit: (item: SliderItem & { id: string }) => void;
 }) {
   return (
     <div
@@ -186,13 +277,24 @@ function SliderCard({ item, onDelete, onToggle }: {
             data-testid={`toggle-slider-${item.id}`}
           />
         </div>
-        <button
-          className="text-red-500 hover:text-red-700 p-1"
-          onClick={() => onDelete(item.id)}
-          data-testid={`delete-slider-${item.id}`}
-        >
-          <Trash2 className="w-4 h-4" />
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            className="rounded-lg p-2 text-primary hover:bg-primary/10"
+            onClick={() => onEdit(item)}
+            aria-label={`تعديل ${item.title || "الشريحة"}`}
+            data-testid={`edit-slider-${item.id}`}
+          >
+            <Pencil className="w-4 h-4" />
+          </button>
+          <button
+            className="rounded-lg p-2 text-red-500 hover:bg-red-50"
+            onClick={() => onDelete(item.id)}
+            data-testid={`delete-slider-${item.id}`}
+            aria-label={`حذف ${item.title || "الشريحة"}`}
+          >
+            <Trash2 className="w-4 h-4" />
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -201,6 +303,7 @@ function SliderCard({ item, onDelete, onToggle }: {
 export default function AdminSlider() {
   const { toast } = useToast();
   const [showUpload, setShowUpload] = useState(false);
+  const [editingItem, setEditingItem] = useState<(SliderItem & { id: string }) | null>(null);
 
   const { data: items = [], isLoading } = useQuery<(SliderItem & { id: string })[]>({
     queryKey: ["/api/admin/slider"],
@@ -242,7 +345,7 @@ export default function AdminSlider() {
             <p className="text-xs md:text-sm text-gray-500 mt-0.5">أضف صوراً وفيديوهات تظهر في بانر الصفحة الرئيسية</p>
           </div>
         </div>
-        <Button onClick={() => setShowUpload(true)} className="flex items-center gap-2" data-testid="btn-add-slide">
+        <Button onClick={() => { setEditingItem(null); setShowUpload(true); }} className="flex items-center gap-2" data-testid="btn-add-slide">
           <Plus className="w-4 h-4" />
           إضافة شريحة
         </Button>
@@ -272,6 +375,7 @@ export default function AdminSlider() {
               item={item}
               onDelete={(id) => deleteMutation.mutate(id)}
               onToggle={(id) => toggleMutation.mutate(id)}
+              onEdit={(selected) => setEditingItem(selected)}
             />
           ))}
         </div>
@@ -283,6 +387,7 @@ export default function AdminSlider() {
       </div>
 
       {showUpload && <UploadDialog onClose={() => setShowUpload(false)} />}
+      {editingItem && <EditSliderDialog item={editingItem} onClose={() => setEditingItem(null)} />}
     </div>
   );
 }

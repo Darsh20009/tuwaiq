@@ -73,8 +73,10 @@ import ZakatCalculator from "@/pages/ZakatCalculator";
 import AdminFAQ from "@/pages/admin/AdminFAQ";
 import AdminBanners from "@/pages/admin/AdminBanners";
 import AdminTracking from "@/pages/admin/AdminTracking";
+import PlatformVisualEditor from "@/pages/admin/PlatformVisualEditor";
 import FAQPage from "@/pages/FAQ";
 import TrackDonation from "@/pages/TrackDonation";
+import { PlatformEditorPreviewBridge } from "@/components/PlatformEditorPreviewBridge";
 
 import EmployeeDashboard from "@/pages/employee/Dashboard";
 import EmployeeTransfers from "@/pages/employee/Transfers";
@@ -302,6 +304,9 @@ function Router() {
       <Route path="/admin/pages">
         <AdminLayout><AdminPages /></AdminLayout>
       </Route>
+      <Route path="/admin/platform">
+        <AdminLayout><PlatformVisualEditor /></AdminLayout>
+      </Route>
       <Route path="/admin/content">
         <AdminLayout><AdminContent /></AdminLayout>
       </Route>
@@ -512,7 +517,8 @@ function Router() {
 
 function AppInner() {
   const [location] = useLocation();
-  const isInternalPage = location.startsWith("/admin") || location.startsWith("/employee") || location.startsWith("/delivery");
+  const isInternalPage = location.startsWith("/admin") || location.startsWith("/employee") || location.startsWith("/delivery")
+    || new URLSearchParams(window.location.search).has("platform-editor-preview");
   const { data: siteSettings = {} } = useQuery<any>({
     queryKey: ["/api/settings"],
     queryFn: async () => {
@@ -563,6 +569,7 @@ function AppInner() {
   }, [siteSettings.brandPrimaryColor, siteSettings.brandAccentColor]);
   return (
     <>
+      <PlatformEditorPreviewBridge />
       <Router />
       <PaymentOverlay />
       <PushNotificationPrompt />

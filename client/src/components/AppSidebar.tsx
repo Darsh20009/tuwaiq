@@ -30,6 +30,7 @@ const adminGroups = [
       { title: "بانر الصفحة الرئيسية", icon: Image, url: "/admin/slider" },
       { title: "البانر الإعلاني العائم", icon: Megaphone, url: "/admin/banners" },
       { title: "محرر الصفحات", icon: Globe, url: "/admin/pages" },
+      { title: "إدارة المنصة بصرياً", icon: Globe, url: "/admin/platform" },
       { title: "الخدمات الإنسانية", icon: Heart, url: "/admin/services" },
       { title: "الأخبار", icon: Newspaper, url: "/admin/news" },
       { title: "الحملات الخيرية", icon: Megaphone, url: "/admin/campaigns" },

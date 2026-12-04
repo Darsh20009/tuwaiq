@@ -52,7 +52,14 @@ export default function Campaigns() {
               const amountOptions = Array.isArray(campaign.amountOptions) ? campaign.amountOptions : [];
               const progress = goalAmount > 0 ? Math.min(100, (currentAmount / goalAmount) * 100) : 0;
               return (
-                <Card key={campaign._id || campaign.id} className="overflow-hidden hover-elevate transition-all border-none shadow-md">
+                <Card
+                  key={campaign._id || campaign.id}
+                  className="overflow-hidden hover-elevate transition-all border-none shadow-md"
+                  data-platform-editor-entity="campaign"
+                  data-platform-editor-id={String(campaign._id || campaign.id)}
+                  data-platform-editor-label={`حملة: ${campaign.titleAr || campaign.title}`}
+                  data-platform-editor-route="/admin/campaigns"
+                >
                   {campaign.image && (
                     <div className="h-48 overflow-hidden">
                       <img 

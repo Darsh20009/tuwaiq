@@ -67,6 +67,7 @@ import { pickPublicSettings } from "./core/publicSettings";
 import { LEGACY_SERVICE_DEFAULTS, serviceInputSchema } from "@shared/service-catalog";
 import { DEFAULT_HOME_SECTIONS, HISTORICAL_DONATION_DEFAULT, siteAppearanceSchema } from "@shared/site-appearance";
 import { LEGACY_CAMPAIGN_DEFAULTS } from "@shared/campaign-catalog";
+import { calculateDonationTotals } from "@shared/donation-totals";
 import { hashPasswordResetCode, normalizeMobileNumber, timingSafeHexEqual, toPublicUser, verifyStoredPassword } from "./core/authSecurity";
 
 // Simple in-memory rate limiter for sensitive endpoints
@@ -1453,7 +1454,7 @@ export async function registerRoutes(
   });
 
   // ==================== CONTENT MANAGEMENT ====================
-  app.get("/api/admin/content", async (req, res) => {
+  app.get("/api/admin/content", requireRole("admin", "manager"), async (req, res) => {
     try {
       const content = await storage.getAllContent();
       res.json(content);
@@ -1593,7 +1594,7 @@ export async function registerRoutes(
     try {
       const content = await storage.getContent(req.params.slug);
       if (!content) {
-        return res.json({ slug: req.params.slug, title: "", content: "" });
+        return res.json({ slug: req.params.slug, title: "", content: "", _contentMissing: true });
       }
       res.json(content);
     } catch (err) {
@@ -2412,22 +2413,50 @@ export async function registerRoutes(
   // ==================== ADMIN STATS ====================
   app.get(api.admin.getStats.path, requireRole("admin", "accountant", "manager"), async (req, res) => {
     try {
-      const donations = await donationsCollection.find({
-        status: { $in: ["success", "confirmed"] },
-        isDeleted: { $ne: true },
-      }).toArray();
-      const totalDonations = donations.reduce((sum: number, d: any) => sum + Number(d.amount), 0);
-      
-      const stats = await db.collection("system_stats").findOne({});
+      const [totals, settings, stats] = await Promise.all([
+        donationsCollection.aggregate([
+          { $match: { status: { $in: ["success", "confirmed"] }, isDeleted: { $ne: true } } },
+          { $group: { _id: null, total: { $sum: { $convert: { input: "$amount", to: "double", onError: 0, onNull: 0 } } } } },
+        ]).toArray(),
+        db.collection("settings").findOne({}, { projection: { historicalDonationTotal: 1, historicalDonationBaselineAt: 1 } }),
+        db.collection("system_stats").findOne({}),
+      ]);
+      const historicalTotal = Number.isFinite(Number(settings?.historicalDonationTotal))
+        ? Number(settings?.historicalDonationTotal)
+        : HISTORICAL_DONATION_DEFAULT;
+      const baselineDate = settings?.historicalDonationBaselineAt ? new Date(settings.historicalDonationBaselineAt) : null;
+      const hasBaselineAt = Boolean(baselineDate && Number.isFinite(baselineDate.getTime()));
+      const recent = hasBaselineAt
+        ? await donationsCollection.aggregate([
+            {
+              $match: {
+                status: { $in: ["success", "confirmed"] },
+                isDeleted: { $ne: true },
+                createdAt: { $gte: baselineDate },
+              },
+            },
+            { $group: { _id: null, total: { $sum: { $convert: { input: "$amount", to: "double", onError: 0, onNull: 0 } } } } },
+          ]).toArray()
+        : [];
+      const donationTotals = calculateDonationTotals({
+        historicalTotal,
+        confirmedTotal: totals[0]?.total,
+        confirmedAfterBaseline: recent[0]?.total,
+        hasBaselineAt,
+      });
+      const transactionTotal = donationTotals.confirmedDonationTotal;
       const totalOrganizations = stats?.totalOrganizations || 0;
       const totalBeneficiaries = stats?.totalBeneficiaries || 0;
       const feePercentage = Number(stats?.employee_fees_percentage || 10);
       
-      const employeeFees = (totalDonations * feePercentage) / 100;
-      const netDonations = totalDonations - employeeFees;
+      const employeeFees = (transactionTotal * feePercentage) / 100;
+      const netDonations = transactionTotal - employeeFees;
 
       res.json({
-        totalDonations: String(totalDonations),
+        totalDonations: String(donationTotals.totalDonations),
+        historicalDonationTotal: String(donationTotals.historicalDonationTotal),
+        donationsSinceBaseline: String(donationTotals.donationsSinceBaseline),
+        confirmedDonationTotal: String(donationTotals.confirmedDonationTotal),
         totalOrganizations,
         totalBeneficiaries,
         employeeFees: String(employeeFees),
@@ -2600,6 +2629,7 @@ export async function registerRoutes(
         createdAt: new Date(),
       };
       const result = await sliderItemsCollection.insertOne(doc);
+      invalidateCache("slider");
       res.json({ ...doc, id: result.insertedId.toString() });
     } catch (err) {
       res.status(500).json({ message: "خطأ في إضافة الشريحة" });
@@ -2607,14 +2637,45 @@ export async function registerRoutes(
   });
 
   // Admin: update slider item
-  app.put("/api/admin/slider/:id", requireRole("admin", "manager"), async (req: Request, res: Response) => {
+  app.put("/api/admin/slider/:id", requireRole("admin", "manager"), upload.single("file"), async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
-      const { title, subtitle, primaryLink, primaryLabel, secondaryLink, secondaryLabel, order, isActive } = req.body;
-      await sliderItemsCollection.updateOne(
-        { _id: new ObjectId(String(id)) },
-        { $set: { title, subtitle, primaryLink, primaryLabel, secondaryLink, secondaryLabel, order: Number(order), isActive } }
-      );
+      if (!ObjectId.isValid(String(id))) return res.status(400).json({ message: "معرّف الشريحة غير صالح" });
+      const objectId = new ObjectId(String(id));
+      const existing = await sliderItemsCollection.findOne({ _id: objectId });
+      if (!existing) return res.status(404).json({ message: "الشريحة غير موجودة" });
+      const body = req.body || {};
+      const parsedOrder = Number(body.order);
+      const updates: Record<string, unknown> = {
+        title: String(body.title ?? existing.title ?? ""),
+        subtitle: String(body.subtitle ?? existing.subtitle ?? ""),
+        primaryLink: String(body.primaryLink ?? existing.primaryLink ?? "/donate"),
+        primaryLabel: String(body.primaryLabel ?? existing.primaryLabel ?? "تبرع الآن"),
+        secondaryLink: String(body.secondaryLink ?? existing.secondaryLink ?? ""),
+        secondaryLabel: String(body.secondaryLabel ?? existing.secondaryLabel ?? ""),
+        order: Number.isFinite(parsedOrder) ? parsedOrder : Number(existing.order) || 0,
+        isActive: body.isActive === undefined
+          ? Boolean(existing.isActive)
+          : body.isActive === true || body.isActive === "true",
+      };
+      if (req.file) {
+        const ext = path.extname(req.file.originalname).toLowerCase();
+        const mediaType = [".mp4", ".webm", ".mov", ".avi"].includes(ext) ? "video" : "image";
+        updates.mediaUrl = `/uploads/${req.file.filename}`;
+        updates.mediaType = mediaType;
+      }
+      await sliderItemsCollection.updateOne({ _id: objectId }, { $set: updates });
+      if (req.file && typeof existing.mediaUrl === "string" && existing.mediaUrl.startsWith("/uploads/")) {
+        const oldFileName = existing.mediaUrl.slice("/uploads/".length);
+        try {
+          await deleteStoredUpload(oldFileName);
+          const oldPath = path.join(process.cwd(), existing.mediaUrl);
+          if (process.env.VERCEL !== "1" && fs.existsSync(oldPath)) fs.unlinkSync(oldPath);
+        } catch (cleanupError) {
+          console.warn("Unable to remove replaced slider media:", cleanupError);
+        }
+      }
+      invalidateCache("slider");
       res.json({ success: true });
     } catch {
       res.status(500).json({ message: "خطأ في تحديث الشريحة" });
@@ -2628,6 +2689,7 @@ export async function registerRoutes(
       const item = await sliderItemsCollection.findOne({ _id: new ObjectId(String(id)) });
       if (!item) return res.status(404).json({ message: "الشريحة غير موجودة" });
       await sliderItemsCollection.updateOne({ _id: new ObjectId(String(id)) }, { $set: { isActive: !item.isActive } });
+      invalidateCache("slider");
       res.json({ success: true });
     } catch {
       res.status(500).json({ message: "خطأ في التبديل" });
@@ -2645,6 +2707,7 @@ export async function registerRoutes(
         if (process.env.VERCEL !== "1" && fs.existsSync(filePath)) fs.unlinkSync(filePath);
       }
       await sliderItemsCollection.deleteOne({ _id: new ObjectId(String(id)) });
+      invalidateCache("slider");
       res.json({ success: true });
     } catch {
       res.status(500).json({ message: "خطأ في حذف الشريحة" });
@@ -2839,17 +2902,20 @@ export async function registerRoutes(
         ? Number(settings?.historicalDonationTotal)
         : HISTORICAL_DONATION_DEFAULT;
       const baselineAt = settings?.historicalDonationBaselineAt ? new Date(settings.historicalDonationBaselineAt) : null;
-      let amount: number;
-      if (baselineAt && Number.isFinite(baselineAt.getTime())) {
-        const recent = await donationsCollection.aggregate([
-          { $match: { status: { $in: ["success", "confirmed"] }, isDeleted: { $ne: true }, createdAt: { $gte: baselineAt } } },
-          { $group: { _id: null, total: { $sum: { $convert: { input: "$amount", to: "double", onError: 0, onNull: 0 } } } } },
-        ]).toArray();
-        amount = baseline + (Number(recent[0]?.total) || 0);
-      } else {
-        amount = Math.max(baseline, Number(totals[0]?.total) || 0);
-      }
-      const data = { totalDonations: amount };
+      const hasBaselineAt = Boolean(baselineAt && Number.isFinite(baselineAt.getTime()));
+      const recent = hasBaselineAt
+        ? await donationsCollection.aggregate([
+            { $match: { status: { $in: ["success", "confirmed"] }, isDeleted: { $ne: true }, createdAt: { $gte: baselineAt } } },
+            { $group: { _id: null, total: { $sum: { $convert: { input: "$amount", to: "double", onError: 0, onNull: 0 } } } } },
+          ]).toArray()
+        : [];
+      const donationTotals = calculateDonationTotals({
+        historicalTotal: baseline,
+        confirmedTotal: totals[0]?.total,
+        confirmedAfterBaseline: recent[0]?.total,
+        hasBaselineAt,
+      });
+      const data = { totalDonations: donationTotals.totalDonations };
       setCache("public-stats", data, 60_000);
       res.json(data);
     } catch (err) {

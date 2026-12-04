@@ -18,6 +18,7 @@ export function ContentPage({ title, slug, icon }: ContentPageProps) {
   const { data: content, isLoading } = useQuery<{
     content: string;
     title: string;
+    _contentMissing?: boolean;
     imageUrl?: string;
     videoUrl?: string;
     images?: string[];
@@ -44,6 +45,8 @@ export function ContentPage({ title, slug, icon }: ContentPageProps) {
     : [];
 
   const videoUrl = (content as any)?.videoUrl;
+  const pageContentMissing = !content || content._contentMissing === true;
+  const pageTitle = pageContentMissing ? title : content.title || "";
 
   // Determine which image to show as the hero:
   // 1. Main imageUrl (if not errored)
@@ -68,7 +71,14 @@ export function ContentPage({ title, slug, icon }: ContentPageProps) {
         <div className="bg-gradient-to-l from-primary to-teal-600 text-white py-16">
           <div className="container mx-auto px-4 text-center">
             {icon && <div className="mb-4 flex justify-center">{icon}</div>}
-            <h1 className="text-3xl md:text-4xl font-bold font-heading">{content?.title || title}</h1>
+            <h1
+              className="text-3xl md:text-4xl font-bold font-heading"
+              data-platform-editor-page={slug}
+              data-platform-editor-field="title"
+              data-platform-editor-label="عنوان الصفحة"
+            >
+              {pageTitle}
+            </h1>
           </div>
         </div>
 
@@ -89,8 +99,11 @@ export function ContentPage({ title, slug, icon }: ContentPageProps) {
                 ) : heroUrl ? (
                   <img 
                     src={heroUrl}
-                    alt={content?.title || title}
+                    alt={pageTitle || title}
                     className="w-full h-full object-cover transition-transform duration-500 hover:scale-105"
+                    data-platform-editor-page={slug}
+                    data-platform-editor-field="imageUrl"
+                    data-platform-editor-label="الصورة الرئيسية"
                     onError={() => {
                       if (!mainImgError) {
                         setMainImgError(true);
@@ -117,14 +130,17 @@ export function ContentPage({ title, slug, icon }: ContentPageProps) {
                 <div 
                   className="prose prose-lg dark:prose-invert max-w-none text-right leading-relaxed font-sans"
                   style={{ direction: 'rtl' }}
+                  data-platform-editor-page={slug}
+                  data-platform-editor-field="content"
+                  data-platform-editor-label="محتوى الصفحة"
                   dangerouslySetInnerHTML={{ __html: content.content }}
                 />
-              ) : (
+              ) : pageContentMissing ? (
                 <div className="text-center text-muted-foreground py-20 bg-muted/30 rounded-lg border-2 border-dashed">
                   <p className="text-2xl font-heading mb-3">المحتوى قيد الإعداد</p>
                   <p>نسعى دائماً لتقديم الأفضل لكم، سيتم إضافة المحتوى قريباً</p>
                 </div>
-              )}
+              ) : null}
 
               {/* Additional images gallery */}
               {galleryImages.length > 0 && (

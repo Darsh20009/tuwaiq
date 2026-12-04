@@ -11,12 +11,58 @@ import { db, connectToMongo } from "../server/db";
 import { enforceHttps } from "../server/core/securityMiddleware";
 import { getPublicBaseUrl } from "../server/core/publicUrl";
 import { pickPublicSettings } from "../server/core/publicSettings";
+import { calculateDonationTotals } from "../shared/donation-totals";
 import { DonationModel } from "../server/models/Donation.model";
 import { updateDonationStatus } from "../server/modules/donations/donations.service";
 import { aesEncryptVariant, initiateRajhiPayment, verifyRajhiCallback } from "../server/rajhi";
 import {
   mongoUploadStorage, serveStoredUpload, findStoredUpload, deleteStoredUpload,
 } from "../server/core/uploadStorage";
+
+test("donation totals include the historical baseline without inventing a transaction", () => {
+  assert.deepEqual(calculateDonationTotals({
+    historicalTotal: 3324,
+    confirmedTotal: 0,
+    confirmedAfterBaseline: 0,
+    hasBaselineAt: true,
+  }), {
+    totalDonations: 3324,
+    historicalDonationTotal: 3324,
+    donationsSinceBaseline: 0,
+    confirmedDonationTotal: 0,
+  });
+
+  assert.deepEqual(calculateDonationTotals({
+    historicalTotal: 3324,
+    confirmedTotal: 900,
+    confirmedAfterBaseline: 500,
+    hasBaselineAt: true,
+  }), {
+    totalDonations: 3824,
+    historicalDonationTotal: 3324,
+    donationsSinceBaseline: 500,
+    confirmedDonationTotal: 900,
+  });
+});
+
+test("donation totals preserve legacy no-baseline-date behavior", () => {
+  assert.deepEqual(calculateDonationTotals({
+    historicalTotal: 3324,
+    confirmedTotal: 4000,
+    hasBaselineAt: false,
+  }), {
+    totalDonations: 4000,
+    historicalDonationTotal: 3324,
+    donationsSinceBaseline: 676,
+    confirmedDonationTotal: 4000,
+  });
+
+  assert.equal(calculateDonationTotals({
+    historicalTotal: 3324,
+    confirmedTotal: "not-a-number",
+    hasBaselineAt: false,
+  }).totalDonations, 3324);
+});
 
 async function withServer(app: express.Express, run: (url: string) => Promise<void>) {
   const server = createServer(app);

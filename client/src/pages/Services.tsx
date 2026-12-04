@@ -25,7 +25,13 @@ function ServiceCard({ service, index }: { service: ManagedService; index: numbe
       transition={{ delay: index * 0.1 }}
     >
       <Link href={`/services/${service.slug}`}>
-        <Card className="group overflow-hidden hover:shadow-2xl transition-all duration-500 border-0 bg-white rounded-2xl cursor-pointer hover:-translate-y-1">
+        <Card
+          className="group overflow-hidden hover:shadow-2xl transition-all duration-500 border-0 bg-white rounded-2xl cursor-pointer hover:-translate-y-1"
+          data-platform-editor-entity="service"
+          data-platform-editor-id={String(service.id || service.slug)}
+          data-platform-editor-label={`خدمة: ${service.title}`}
+          data-platform-editor-route="/admin/services"
+        >
           <div className="relative h-52 overflow-hidden">
             {/* Poster image as background */}
             <img

@@ -201,11 +201,11 @@ export default function AdminPage() {
           <>
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               <StatCard
-                label="إجمالي التبرعات"
+                label="الإجمالي شامل الرصيد التاريخي"
                 value={`${Number(stats?.totalDonations || 0).toLocaleString()}`}
                 icon={DollarSign}
                 gradient="bg-gradient-to-br from-emerald-500 to-emerald-700"
-                sub="ريال سعودي مؤكد"
+                sub={`${Number(stats?.historicalDonationTotal || 0).toLocaleString()} تاريخي + ${Number(stats?.donationsSinceBaseline || 0).toLocaleString()} ريال محصّل لاحقاً`}
                 onClick={() => setLocation("/admin/donations")}
               />
               <StatCard

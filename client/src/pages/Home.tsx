@@ -26,7 +26,7 @@ import { useSEO } from "@/hooks/use-seo";
 import { useAuth } from "@/hooks/use-auth";
 import { SiApple } from "react-icons/si";
 import { getServiceIcon, getServiceTheme, type ManagedService } from "@/lib/serviceCatalog";
-import { DEFAULT_HOME_SECTIONS, HISTORICAL_DONATION_DEFAULT } from "@shared/site-appearance";
+import { DEFAULT_HOME_SECTIONS, HISTORICAL_DONATION_DEFAULT, HOME_SECTIONS } from "@shared/site-appearance";
 
 type Slide = {
   mediaType: "image" | "video";
@@ -130,6 +130,9 @@ function HeroSlider({
               autoPlay={i === 0}
               preload={i === current ? "metadata" : "none"}
               className="absolute inset-0 w-full h-full object-cover"
+              data-platform-editor-entity="slider"
+              data-platform-editor-label="فيديو البانر الرئيسي"
+              data-platform-editor-route="/admin/slider"
               onCanPlay={i === 0 ? () => setPlaceholderVisible(false) : undefined}
               onPlaying={i === 0 ? () => setPlaceholderVisible(false) : undefined}
             />
@@ -141,6 +144,9 @@ function HeroSlider({
               loading={i === 0 ? "eager" : "lazy"}
               decoding="async"
               className="absolute inset-0 w-full h-full object-cover"
+              data-platform-editor-entity="slider"
+              data-platform-editor-label="صورة البانر الرئيسي"
+              data-platform-editor-route="/admin/slider"
               draggable={false}
               onLoad={i === 0 ? () => setPlaceholderVisible(false) : undefined}
             />
@@ -245,9 +251,21 @@ function SlideInfoPanel({ slides, current }: { slides: Slide[]; current: number 
                 </span>
               </div>
               <h1 className="text-2xl md:text-3xl font-black font-heading text-white leading-tight mb-2">
+                <span
+                  data-platform-editor-entity="slider"
+                  data-platform-editor-label="عنوان البانر الرئيسي"
+                  data-platform-editor-route="/admin/slider"
+                >
                 {slide.title}
+                </span>
               </h1>
-              <p className="text-sm md:text-base leading-relaxed" style={{ color: "rgba(255,255,255,0.65)" }}>
+              <p
+                className="text-sm md:text-base leading-relaxed"
+                style={{ color: "rgba(255,255,255,0.65)" }}
+                data-platform-editor-entity="slider"
+                data-platform-editor-label="وصف البانر الرئيسي"
+                data-platform-editor-route="/admin/slider"
+              >
                 {slide.subtitle}
               </p>
             </div>
@@ -403,6 +421,10 @@ function ServicesSection() {
                   className="group bg-white rounded-2xl overflow-hidden cursor-pointer transition-all duration-300 hover:-translate-y-2 hover:shadow-2xl h-full flex flex-col"
                   style={{ border: "1px solid hsl(35 15% 88%)", boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}
                   data-testid={`card-service-${s.slug}`}
+                  data-platform-editor-entity="service"
+                  data-platform-editor-id={s.id}
+                  data-platform-editor-label={`خدمة: ${s.title}`}
+                  data-platform-editor-route="/admin/services"
                 >
                   {/* Image header */}
                   <div className={`relative h-36 overflow-hidden bg-gradient-to-br ${theme.gradient}`}>
@@ -1019,7 +1041,17 @@ export default function Home() {
     <div className="min-h-screen flex flex-col" style={{ backgroundColor: "hsl(35 28% 97%)" }}>
       <Navbar />
       <main className="flex-1">
-        {sectionLayout.map((section) => <div key={section.id}>{section.element}</div>)}
+        {sectionLayout.map((section) => (
+          <div
+            key={section.id}
+            data-platform-editor-entity="section"
+            data-platform-editor-id={section.id}
+            data-platform-editor-label={HOME_SECTIONS.find((item) => item.id === section.id)?.label || "قسم الصفحة الرئيسية"}
+            data-platform-editor-route="/admin/settings"
+          >
+            {section.element}
+          </div>
+        ))}
       </main>
       <Footer />
       <WhatsAppButton />

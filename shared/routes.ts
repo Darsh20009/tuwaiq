@@ -64,6 +64,9 @@ export const api = {
       responses: {
         200: z.object({
           totalDonations: z.string(),
+          historicalDonationTotal: z.string(),
+          donationsSinceBaseline: z.string(),
+          confirmedDonationTotal: z.string(),
           totalOrganizations: z.number(),
           totalBeneficiaries: z.number(),
           employeeFees: z.string(),
