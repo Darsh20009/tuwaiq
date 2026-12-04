@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Link } from "wouter";
 import { useQuery } from "@tanstack/react-query";
+import { useContactSettings } from "@/hooks/use-contact-settings";
 import { initFacebookPixel, initSnapchatPixel, initTikTokPixel, firePurchaseEvent } from "@/lib/pixels";
 
 const DONATION_TYPE_LABELS: Record<string, string> = {
@@ -20,6 +21,7 @@ const DONATION_TYPE_LABELS: Record<string, string> = {
 };
 
 export default function PaymentResult() {
+  const contact = useContactSettings();
   const params     = new URLSearchParams(window.location.search);
   const donationId = params.get("id");
   const [donationData, setDonationData]   = useState<any>(null);
@@ -199,7 +201,7 @@ export default function PaymentResult() {
                   </p>
                   <p className="text-xs text-amber-700 leading-relaxed">
                     إذا تم خصم المبلغ ولم تتغير الحالة، تواصل معنا على{" "}
-                    <a href="tel:+966505793012" className="font-bold underline">0505793012</a>
+                    {contact.telephoneUrl && <a href={contact.telephoneUrl} className="font-bold underline" dir="ltr">{contact.phone}</a>}
                   </p>
                 </div>
               </div>
@@ -293,8 +295,8 @@ export default function PaymentResult() {
             )}
 
             {/* WhatsApp support */}
-            <a
-              href="https://wa.me/966505793012"
+            {contact.whatsappUrl && <a
+              href={contact.whatsappUrl}
               target="_blank"
               rel="noreferrer"
               className="flex items-center justify-center gap-2 w-full h-11 bg-green-500 hover:bg-green-600 text-white rounded-xl font-bold transition-colors text-sm"
@@ -302,7 +304,7 @@ export default function PaymentResult() {
             >
               <Phone className="w-4 h-4" />
               تواصل معنا عبر واتساب
-            </a>
+            </a>}
 
             {/* Home button */}
             <Link href="/">

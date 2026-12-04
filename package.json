@@ -9,7 +9,7 @@
     "build": "tsx script/build.ts",
     "build:client": "vite build",
     "build:api": "esbuild server/vercel.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/vercel-api/index.mjs",
-    "test:vercel": "tsx --test tests/vercel.test.ts tests/service-catalog.test.ts tests/auth-security.test.ts",
+    "test:vercel": "tsx --test tests/vercel.test.ts tests/service-catalog.test.ts tests/auth-security.test.ts tests/contact-settings.test.ts",
     "migrate:uploads": "tsx script/migrate-uploads.ts",
     "start": "NODE_ENV=production node dist/index.cjs",
     "check": "tsc",

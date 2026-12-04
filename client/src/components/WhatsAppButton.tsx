@@ -2,12 +2,14 @@ import { motion } from "framer-motion";
 import { useState } from "react";
 import { SiWhatsapp } from "react-icons/si";
 import { MessageCircle, X } from "lucide-react";
+import { useContactSettings } from "@/hooks/use-contact-settings";
 
 export function WhatsAppButton() {
   const [isExpanded, setIsExpanded] = useState(false);
-  const phoneNumber = "966505793012";
+  const { whatsappUrl: contactUrl } = useContactSettings();
   const message = encodeURIComponent("السلام عليكم، أود الاستفسار عن خدماتكم");
-  const whatsappUrl = `https://wa.me/${phoneNumber}?text=${message}`;
+  if (!contactUrl) return null;
+  const whatsappUrl = `${contactUrl}?text=${message}`;
 
   return (
     <div className="fixed bottom-4 right-4 md:bottom-6 md:right-6 z-50" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
@@ -30,6 +32,7 @@ export function WhatsAppButton() {
             </div>
             <button 
               onClick={() => setIsExpanded(false)}
+              aria-label="إغلاق نافذة واتساب"
               className="text-gray-400 hover:text-gray-600 transition-colors"
             >
               <X className="w-4 h-4" />
@@ -64,6 +67,8 @@ export function WhatsAppButton() {
         onClick={() => setIsExpanded(!isExpanded)}
         className="relative group"
         data-testid="button-whatsapp-floating"
+        aria-label="تواصل معنا عبر واتساب"
+        aria-expanded={isExpanded}
       >
         <div className="flex items-center gap-2 bg-emerald-500 hover:bg-emerald-600 text-white pl-4 pr-3 py-3 rounded-full shadow-lg transition-colors duration-200">
           <span className="text-sm font-bold hidden sm:block">تواصل معنا</span>

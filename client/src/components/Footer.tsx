@@ -3,8 +3,10 @@ import { Link } from "wouter";
 import { SiFacebook, SiInstagram, SiX, SiYoutube, SiSnapchat, SiTiktok } from "react-icons/si";
 import { useQuery } from "@tanstack/react-query";
 import { getServiceIcon, type ManagedService } from "@/lib/serviceCatalog";
+import { useContactSettings } from "@/hooks/use-contact-settings";
 
 export function Footer() {
+  const contact = useContactSettings();
   const { data: services = [] } = useQuery<ManagedService[]>({
     queryKey: ["/api/services"],
     queryFn: async () => {
@@ -257,10 +259,10 @@ export function Footer() {
                 <MapPin className="w-5 h-5 text-primary shrink-0 mt-0.5" />
                 <span className="text-sm">المملكة العربية السعودية<br />الرياض</span>
               </li>
-              <li className="flex items-center gap-3 text-white/70">
+              {contact.telephoneUrl && <li className="flex items-center gap-3 text-white/70">
                 <Phone className="w-5 h-5 text-primary shrink-0" />
-                <a href="tel:+966505793012" className="font-mono hover:text-white transition-colors text-sm" dir="ltr">+966 50 579 3012</a>
-              </li>
+                <a href={contact.telephoneUrl} className="font-mono hover:text-white transition-colors text-sm" dir="ltr">{contact.phone}</a>
+              </li>}
               <li className="flex items-center gap-3 text-white/70">
                 <Mail className="w-5 h-5 text-primary shrink-0" />
                 <a href="mailto:tuwaikassociation@gmail.com" className="hover:text-white transition-colors text-sm break-all">tuwaikassociation@gmail.com</a>

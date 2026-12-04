@@ -14,6 +14,7 @@ import { scrypt, randomBytes, randomInt, randomUUID } from "crypto";
 import { promisify } from "util";
 import MemoryStore from "memorystore";
 import { ObjectId } from "mongodb";
+import { contactSettingsSchema } from "../shared/contact-settings";
 
 // ── Simple in-memory TTL cache ──────────────────────────────────────
 const _cache = new Map<string, { data: any; expiresAt: number }>();
@@ -1654,7 +1655,6 @@ export async function registerRoutes(
         associationNameEn: "Tuwaiq Humanitarian Services Association",
         registrationNumber: "1000820300",
         licenseNumber: "17660",
-        phone: "+966505793012",
         twitter: "tuwaiq_2030",
         instagram: "tuwaiq_2030",
         bankAccounts: [
@@ -2760,6 +2760,7 @@ export async function registerRoutes(
   // ==================== SITE SETTINGS ====================
   app.get("/api/settings", async (req, res) => {
     try {
+      res.setHeader("Cache-Control", "no-store");
       const cached = getCache("settings");
       if (cached) return res.json(cached);
       const settings = await db.collection("settings").findOne({});
@@ -2808,7 +2809,7 @@ export async function registerRoutes(
   app.get("/api/admin/settings", requireRole("admin"), async (_req, res) => {
     try {
       const settings = await db.collection("settings").findOne({});
-      res.json(settings || {});
+      res.json({ ...pickPublicSettings(null), ...settings });
     } catch {
       res.status(500).json({ message: "خطأ في جلب الإعدادات" });
     }
@@ -2819,6 +2820,9 @@ export async function registerRoutes(
       invalidateCache("settings");
       invalidateCache("public-stats");
       const { _id, id, ...body } = req.body;
+      const contactInput = contactSettingsSchema.safeParse(body);
+      if (!contactInput.success) return res.status(400).json({ message: contactInput.error.issues[0].message });
+      Object.assign(body, contactInput.data);
       const appearanceInput = Object.fromEntries(
         ["brandPrimaryColor", "brandAccentColor", "historicalDonationTotal", "homeSections"]
           .filter((key) => Object.hasOwn(body, key))
@@ -2849,6 +2853,7 @@ export async function registerRoutes(
         { $set: { ...body, ...appearance.data, historicalDonationBaselineAt, updatedAt: new Date() } },
         { upsert: true }
       );
+      invalidateCache("settings");
       res.json({ success: true });
     } catch (err: any) {
       console.error("Settings save error:", err?.message || err);
@@ -2861,6 +2866,9 @@ export async function registerRoutes(
       invalidateCache("settings");
       invalidateCache("public-stats");
       const { _id, id, ...body } = req.body;
+      const contactInput = contactSettingsSchema.safeParse(body);
+      if (!contactInput.success) return res.status(400).json({ message: contactInput.error.issues[0].message });
+      Object.assign(body, contactInput.data);
       const appearanceInput = Object.fromEntries(
         ["brandPrimaryColor", "brandAccentColor", "historicalDonationTotal", "homeSections"]
           .filter((key) => Object.hasOwn(body, key))
@@ -2891,6 +2899,7 @@ export async function registerRoutes(
         { $set: { ...body, ...appearance.data, historicalDonationBaselineAt, updatedAt: new Date() } },
         { upsert: true }
       );
+      invalidateCache("settings");
       res.json({ success: true });
     } catch (err: any) {
       console.error("Settings save error:", err?.message || err);

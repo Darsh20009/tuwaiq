@@ -1,3 +1,5 @@
+import { DEFAULT_CONTACT_PHONE } from "../../shared/contact-settings";
+
 const PUBLIC_SETTING_KEYS = [
   "associationName",
   "associationNameEn",
@@ -32,10 +34,9 @@ const PUBLIC_SETTING_KEYS = [
 ] as const;
 
 export function pickPublicSettings(settings: Record<string, unknown> | null | undefined) {
-  if (!settings) return {};
-  return Object.fromEntries(
+  return { phone: DEFAULT_CONTACT_PHONE, whatsapp: DEFAULT_CONTACT_PHONE, ...Object.fromEntries(
     PUBLIC_SETTING_KEYS
-      .filter((key) => Object.hasOwn(settings, key))
-      .map((key) => [key, settings[key]]),
-  );
+      .filter((key) => settings && Object.hasOwn(settings, key))
+      .map((key) => [key, settings![key]]),
+  ) };
 }

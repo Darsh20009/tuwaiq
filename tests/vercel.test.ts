@@ -79,6 +79,8 @@ test("public base URLs and settings keep canonical hosts and private fields", ()
     vapidPrivateKey: "must-not-leak",
   });
   assert.deepEqual(publicSettings, {
+    phone: "053 010 6176",
+    whatsapp: "053 010 6176",
     associationName: "جمعية تجريبية",
     enableRajhiPayment: true,
     facebookPixelId: "public-pixel-id",

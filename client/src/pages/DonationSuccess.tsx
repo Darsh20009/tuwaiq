@@ -7,8 +7,10 @@ import { Link, useSearch } from "wouter";
 import { motion } from "framer-motion";
 import { useState } from "react";
 import { useToast } from "@/hooks/use-toast";
+import { useContactSettings } from "@/hooks/use-contact-settings";
 
 export default function DonationSuccess() {
+  const contact = useContactSettings();
   const search = useSearch();
   const params = new URLSearchParams(search);
   const amount = params.get("amount");
@@ -100,7 +102,7 @@ export default function DonationSuccess() {
                     <p className="font-bold text-amber-800 mb-1">حالة الإيصال: قيد المراجعة</p>
                     <p className="text-sm text-amber-700">
                       سيتم التحقق من إيصال التحويل ومراجعته من قِبل فريقنا. يمكنك التواصل معنا على{" "}
-                      <a href="tel:+966505793012" className="font-bold underline">+966505793012</a>{" "}
+                      {contact.telephoneUrl && <a href={contact.telephoneUrl} className="font-bold underline" dir="ltr">{contact.phone}</a>}{" "}
                       لمتابعة حالة التبرع.
                     </p>
                   </div>

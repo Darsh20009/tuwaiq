@@ -15,6 +15,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useMutation } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useSEO } from "@/hooks/use-seo";
+import { useContactSettings } from "@/hooks/use-contact-settings";
 
 const contactSchema = z.object({
   name: z.string().min(2, "الاسم مطلوب"),
@@ -27,10 +28,11 @@ const contactSchema = z.object({
 type ContactForm = z.infer<typeof contactSchema>;
 
 export default function Contact() {
+  const contact = useContactSettings();
   const { toast } = useToast();
   useSEO({
     title: "تواصل معنا",
-    description: "تواصل مع جمعية طويق للخدمات الإنسانية — الرياض، العريجاء الوسطى — هاتف 0505793012",
+    description: `تواصل مع جمعية طويق للخدمات الإنسانية — الرياض، العريجاء الوسطى${contact.phone ? ` — هاتف ${contact.phone}` : ""}`,
   });
 
   const form = useForm<ContactForm>({
@@ -114,17 +116,17 @@ export default function Contact() {
                     </div>
                   </div>
 
-                  <div className="flex items-start gap-4">
+                  {contact.telephoneUrl && <div className="flex items-start gap-4">
                     <div className="w-12 h-12 bg-primary/10 rounded-xl flex items-center justify-center shrink-0">
                       <Phone className="w-6 h-6 text-primary" />
                     </div>
                     <div>
                       <p className="font-medium mb-1">رقم الجوال</p>
-                      <a href="tel:+966505793012" className="text-muted-foreground hover:text-primary transition-colors" dir="ltr">
-                        +966 50 579 3012
+                      <a href={contact.telephoneUrl} className="text-muted-foreground hover:text-primary transition-colors" dir="ltr">
+                        {contact.phone}
                       </a>
                     </div>
-                  </div>
+                  </div>}
 
                   <div className="flex items-start gap-4">
                     <div className="w-12 h-12 bg-primary/10 rounded-xl flex items-center justify-center shrink-0">
@@ -173,9 +175,9 @@ export default function Contact() {
                     <a href="https://youtube.com/@tuwaiq_2o3o" target="_blank" rel="noopener noreferrer" className="w-12 h-12 bg-red-600 text-white rounded-xl flex items-center justify-center hover:opacity-80 transition-opacity" data-testid="social-youtube">
                       <SiYoutube className="w-6 h-6" />
                     </a>
-                    <a href="https://wa.me/966505793012" target="_blank" className="w-12 h-12 bg-green-500 text-white rounded-xl flex items-center justify-center hover:opacity-80 transition-opacity" data-testid="social-whatsapp">
+                    {contact.whatsappUrl && <a href={contact.whatsappUrl} target="_blank" rel="noopener noreferrer" className="w-12 h-12 bg-green-500 text-white rounded-xl flex items-center justify-center hover:opacity-80 transition-opacity" data-testid="social-whatsapp">
                       <SiWhatsapp className="w-6 h-6" />
-                    </a>
+                    </a>}
                   </div>
                 </CardContent>
               </Card>

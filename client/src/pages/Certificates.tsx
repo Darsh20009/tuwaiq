@@ -3,6 +3,7 @@ import { Footer } from "@/components/Footer";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useQuery } from "@tanstack/react-query";
+import { useContactSettings } from "@/hooks/use-contact-settings";
 import { useAuth } from "@/hooks/use-auth";
 import { Link } from "wouter";
 import { motion } from "framer-motion";
@@ -38,7 +39,7 @@ function formatDateAr(dateStr: string) {
   });
 }
 
-function printInvoice(invoice: any) {
+function printInvoice(invoice: any, phone: string) {
   const typeLabel = TYPE_LABELS[invoice.type] || invoice.type || "تبرع عام";
   const dateStr = formatDateAr(invoice.createdAt);
   const paymentMethod = invoice.paymentMethod === "bank_transfer" ? "تحويل بنكي" : "دفع إلكتروني";
@@ -266,7 +267,7 @@ function printInvoice(invoice: any) {
     </div>
     <div class="footer-note">
       tuwaikassociation@gmail.com<br/>
-      +966 50 579 3012
+      ${phone}
     </div>
   </div>
 </div>
@@ -280,7 +281,7 @@ function printInvoice(invoice: any) {
   win.document.close();
 }
 
-function printCertificate(certificate: any) {
+function printCertificate(certificate: any, phone: string) {
   const typeLabel = TYPE_LABELS[certificate.type] || certificate.type || "تبرع عام";
   const dateStr = formatDateAr(certificate.createdAt);
   const amount = Number(certificate.amount).toLocaleString("en");
@@ -478,7 +479,7 @@ function printCertificate(certificate: any) {
   </div>
   <div class="footer">
     <span>هذه الوثيقة صادرة إلكترونياً وتُعدّ رسمية بموجب أنظمة الجمعيات الأهلية</span>
-    <span>tuwaikassociation@gmail.com | +966 50 579 3012</span>
+    <span>tuwaikassociation@gmail.com ${phone ? `| ${phone}` : ""}</span>
   </div>
 </div>
 <script>window.onload = function(){ window.print(); };</script>
@@ -492,12 +493,13 @@ function printCertificate(certificate: any) {
 }
 
 function InvoiceCard({ invoice, index }: { invoice: any; index: number }) {
+  const contact = useContactSettings();
   const [isDownloading, setIsDownloading] = useState(false);
 
   const handleDownload = () => {
     setIsDownloading(true);
     try {
-      printInvoice(invoice);
+      printInvoice(invoice, contact.telephoneUrl.replace("tel:", ""));
     } finally {
       setTimeout(() => setIsDownloading(false), 1000);
     }
@@ -567,6 +569,7 @@ function InvoiceCard({ invoice, index }: { invoice: any; index: number }) {
 }
 
 function CertificateCard({ certificate, index }: { certificate: any; index: number }) {
+  const contact = useContactSettings();
   const [isDownloading, setIsDownloading] = useState(false);
   const serviceConfig = SERVICE_ICONS[certificate.type] || SERVICE_ICONS.general;
   const Icon = serviceConfig.icon;
@@ -574,7 +577,7 @@ function CertificateCard({ certificate, index }: { certificate: any; index: numb
   const handleDownload = () => {
     setIsDownloading(true);
     try {
-      printCertificate(certificate);
+      printCertificate(certificate, contact.telephoneUrl.replace("tel:", ""));
     } finally {
       setTimeout(() => setIsDownloading(false), 1000);
     }
@@ -652,7 +655,7 @@ function CertificateCard({ certificate, index }: { certificate: any; index: numb
               </div>
               <div className="text-left text-xs text-muted-foreground">
                 <p>tuwaikassociation@gmail.com</p>
-                <p>+966 50 579 3012</p>
+                {contact.telephoneUrl && <p dir="ltr">{contact.phone}</p>}
               </div>
             </div>
             <div className="absolute bottom-0 left-0 right-0 h-2 bg-gradient-brand" />

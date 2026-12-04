@@ -11,6 +11,7 @@ import { Loader2, Save, Settings, Phone, Mail, Globe, MapPin, Building2, Percent
 import { useToast } from "@/hooks/use-toast";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { DEFAULT_HOME_SECTIONS, HISTORICAL_DONATION_DEFAULT, HOME_SECTIONS } from "@shared/site-appearance";
+import { DEFAULT_CONTACT_PHONE } from "@shared/contact-settings";
 
 // ─── Payment Callbacks Log Component ─────────────────────────────────────────
 
@@ -98,7 +99,7 @@ export default function AdminSettings() {
   const [form, setForm] = useState<any>({
     siteName: "جمعية طويق للخدمات الإنسانية",
     siteNameEn: "Tuwaiq Humanitarian Services Association",
-    phone: "",
+    phone: DEFAULT_CONTACT_PHONE,
     email: "",
     address: "",
     website: "",
@@ -106,7 +107,7 @@ export default function AdminSettings() {
     totalOrganizations: "",
     historicalDonationTotal: String(HISTORICAL_DONATION_DEFAULT),
     employee_fees_percentage: "10",
-    whatsapp: "",
+    whatsapp: DEFAULT_CONTACT_PHONE,
     twitter: "",
     instagram: "",
     facebook: "",
@@ -174,7 +175,10 @@ export default function AdminSettings() {
         credentials: "include",
         body: JSON.stringify(form),
       });
-      if (!res.ok) throw new Error("Failed to save");
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        throw new Error(error.message || "فشل حفظ الإعدادات");
+      }
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/admin/settings"] });
@@ -184,8 +188,8 @@ export default function AdminSettings() {
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
     },
-    onError: () => {
-      toast({ title: "خطأ", description: "فشل حفظ الإعدادات", variant: "destructive" });
+    onError: (error: Error) => {
+      toast({ title: "خطأ", description: error.message, variant: "destructive" });
     },
   });
   const restoreMutation = useMutation({
@@ -353,6 +357,7 @@ export default function AdminSettings() {
               <Field label="العنوان" fieldKey="address" placeholder="المدينة المنورة، المملكة العربية السعودية" icon={MapPin} />
               <Field label="الموقع الإلكتروني" fieldKey="website" placeholder="https://www.example.com" icon={Globe} dir="ltr" />
               <Field label="رقم الواتساب" fieldKey="whatsapp" placeholder="+966 5X XXX XXXX" icon={Phone} dir="ltr" />
+              <p className="text-xs text-muted-foreground">اترك رقم الواتساب فارغاً لإخفاء زر الواتساب العائم. اترك رقم الهاتف فارغاً لإخفائه من الموقع.</p>
             </CardContent>
           </Card>
 

@@ -1,6 +1,8 @@
 import type { Request, Response, NextFunction } from "express";
 import { Db } from "mongodb";
 import { getPublicBaseUrl } from "./core/publicUrl";
+import { contactLinks } from "../shared/contact-settings";
+import { pickPublicSettings } from "./core/publicSettings";
 
 const SITE_NAME = "جمعية طويق للخدمات الإنسانية";
 const SITE_NAME_EN = "Tuwaiq Humanitarian Services Association";
@@ -109,7 +111,7 @@ const STATIC_SEO: Record<string, { title: string; description: string; image: st
   "/contact": {
     title: `تواصل مع جمعية طويق للخدمات الإنسانية`,
     description:
-      "تواصل مع جمعية طويق للخدمات الإنسانية — الرياض، العريجاء الوسطى، شارع يزيد بن أبي سفيان — هاتف: 0505793012.",
+      "تواصل مع جمعية طويق للخدمات الإنسانية — الرياض، العريجاء الوسطى، شارع يزيد بن أبي سفيان.",
     image: DEFAULT_OG_IMAGE,
     keywords: `${KEYWORDS_BASE}, تواصل, اتصال, عنوان جمعية طويق, الرياض, العريجاء`,
   },
@@ -180,7 +182,7 @@ const STATIC_SEO: Record<string, { title: string; description: string; image: st
 
 // ── Schemas ────────────────────────────────────────────────────────────────────
 
-function buildOrganizationSchema(baseUrl: string): string {
+function buildOrganizationSchema(baseUrl: string, phone: string): string {
   return JSON.stringify({
     "@context": "https://schema.org",
     "@graph": [
@@ -241,14 +243,14 @@ function buildOrganizationSchema(baseUrl: string): string {
         "contactPoint": [
           {
             "@type": "ContactPoint",
-            "telephone": "+966505793012",
+            "telephone": phone || undefined,
             "contactType": "customer support",
             "availableLanguage": "Arabic",
             "areaServed": "SA",
           },
           {
             "@type": "ContactPoint",
-            "telephone": "+966505793012",
+            "telephone": phone || undefined,
             "contactType": "donations",
             "availableLanguage": "Arabic",
             "areaServed": "SA",
@@ -284,7 +286,7 @@ function buildOrganizationSchema(baseUrl: string): string {
         "@id": `${baseUrl}/#localbusiness`,
         "name": SITE_NAME,
         "url": baseUrl,
-        "telephone": "+966505793012",
+        "telephone": phone || undefined,
         "address": {
           "@type": "PostalAddress",
           "addressCountry": "SA",
@@ -386,7 +388,7 @@ function buildHomeFAQSchema(baseUrl: string): string {
         "name": "ما رقم هاتف جمعية طويق للتواصل؟",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "رقم التواصل مع جمعية طويق للخدمات الإنسانية: 0505793012 — أو تواصل معنا عبر الموقع الرسمي tuwaiqassociation.sa",
+          "text": `يمكنك التواصل مع جمعية طويق للخدمات الإنسانية من خلال صفحة التواصل على الموقع الرسمي ${baseUrl}/contact`,
         },
       },
       {
@@ -514,6 +516,7 @@ function buildHtml(params: {
   extraSchemas?: string[];
   label?: string;
   path?: string;
+  phone?: string;
 }): string {
   const { title, description, image, url, canonical, keywords, extraSchemas = [], label, path = "/" } = params;
   const absImage = image.startsWith("http") ? image : `${url}${image}`;
@@ -522,7 +525,7 @@ function buildHtml(params: {
   const isHome = path === "/";
 
   const schemas = [
-    buildOrganizationSchema(url),
+    buildOrganizationSchema(url, params.phone || ""),
     buildWebsiteSchema(url),
     buildBreadcrumbSchema(path, pageLabel, url),
     ...(isHome ? [buildHomeFAQSchema(url)] : []),
@@ -713,6 +716,8 @@ export function createSEOMiddleware(db: Db) {
       };
     }
 
+    const contactSettings = await withTimeout(db.collection("settings").findOne({}, { projection: { phone: 1 } }));
+    const contact = contactLinks(pickPublicSettings(contactSettings));
     const html = buildHtml({
       title: seoData.title,
       description: seoData.description,
@@ -721,6 +726,7 @@ export function createSEOMiddleware(db: Db) {
       canonical,
       keywords: seoData.keywords,
       path,
+      phone: contact.telephoneUrl.replace("tel:", ""),
     });
 
     res.setHeader("Content-Type", "text/html; charset=utf-8");

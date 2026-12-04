@@ -1,4 +1,5 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
+import { useContactSettings } from "@/hooks/use-contact-settings";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -261,6 +262,7 @@ function CornerOrnamentBottom({ accent, flip }: { accent: string; flip?: boolean
 }
 
 export default function PosterGenerator() {
+  const contact = useContactSettings();
   const { toast } = useToast();
   const posterRef = useRef<HTMLDivElement>(null);
   const [tpl, setTpl] = useState(TEMPLATES[0]);
@@ -271,12 +273,15 @@ export default function PosterGenerator() {
     tiers: TEMPLATES[0].defaultTiers.map(t => ({ ...t })),
     bank: TEMPLATES[0].defaultBank,
     iban: TEMPLATES[0].defaultIban,
-    phone: "+966505793012",
+    phone: "",
     social: "tuwaiq_2o3o",
     regNo: "1000820300",
     license: "6573",
     website: "tuwaiqassociation.sa",
   });
+  useEffect(() => {
+    setConfig(previous => ({ ...previous, phone: contact.phone }));
+  }, [contact.phone]);
 
   const applyTemplate = (t: typeof TEMPLATES[0]) => {
     setTpl(t);
