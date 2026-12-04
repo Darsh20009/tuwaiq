@@ -4,7 +4,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Loader2, Eye, EyeOff, Fingerprint, ArrowLeft, ChevronLeft } from "lucide-react";
+import { Loader2, Eye, EyeOff, ArrowLeft, ChevronLeft } from "lucide-react";
 import { SiApple } from "react-icons/si";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { apiRequest } from "@/lib/queryClient";
@@ -205,14 +205,14 @@ function AppleSignInButton() {
 export default function Login() {
   const [mode, setMode] = useState<"login" | "register">("login");
   const [showPassword, setShowPassword] = useState(false);
-  const [isBiometricPending, setIsBiometricPending] = useState(false);
   const { login, register, isPending } = useAuth();
   const [, setLocation] = useLocation();
   const { toast } = useToast();
 
   const [formData, setFormData] = useState({ name: "", mobile: "", password: "" });
-  const [resetData, setResetData] = useState({ mobile: "", newPassword: "" });
+  const [resetData, setResetData] = useState({ mobile: "", code: "", newPassword: "" });
   const [isResetting, setIsResetting] = useState(false);
+  const [resetCodeSent, setResetCodeSent] = useState(false);
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { id, value } = e.target;
@@ -228,6 +228,8 @@ export default function Login() {
       }
       if (id === "reset-mobile") setResetData((p) => ({ ...p, mobile: formatted }));
       else setFormData((p) => ({ ...p, mobile: formatted }));
+    } else if (id === "reset-code") {
+      setResetData((p) => ({ ...p, code: value.replace(/\D/g, "").slice(0, 6) }));
     } else {
       setFormData((p) => ({ ...p, [id]: value }));
     }
@@ -250,6 +252,10 @@ export default function Login() {
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (formData.password.length < 12) {
+      toast({ title: "كلمة المرور قصيرة", description: "استخدم 12 حرفاً على الأقل.", variant: "destructive" });
+      return;
+    }
     try {
       await register({ name: formData.name, mobile: formData.mobile, password: formData.password, isPublicDonor: true, role: "user" } as any);
       toast({ title: "تم إنشاء الحساب بنجاح", description: `مرحباً بك، ${formData.name}` });
@@ -257,49 +263,38 @@ export default function Login() {
     } catch {}
   };
 
-  const handleBiometricLogin = async () => {
-    if (!window.PublicKeyCredential) {
-      toast({ title: "غير مدعوم", description: "عذراً، متصفحك لا يدعم الدخول بالبصمة", variant: "destructive" });
-      return;
-    }
-    setIsBiometricPending(true);
-    try {
-      const res = await apiRequest("GET", "/api/auth/webauthn/challenge");
-      const { challenge } = await res.json();
-      const challengeBuffer = Uint8Array.from(atob(challenge), (c) => c.charCodeAt(0));
-      const credential = await navigator.credentials.get({
-        publicKey: { challenge: challengeBuffer, allowCredentials: [], userVerification: "required", timeout: 60000 },
-      }) as any;
-      if (!credential) throw new Error("فشل الحصول على البصمة");
-      const authRes = await apiRequest("POST", "/api/auth/webauthn/authenticate", { credentialId: credential.id, challenge });
-      const user = await authRes.json();
-      toast({ title: "تم الدخول بنجاح", description: `مرحباً بك مجدداً، ${user.name}` });
-      redirectAfterAuth(user.role);
-    } catch (error: any) {
-      toast({ title: "فشل الدخول", description: error.message || "فشل الدخول بالبصمة", variant: "destructive" });
-    } finally {
-      setIsBiometricPending(false);
-    }
-  };
-
-  const handleResetPassword = async (e: React.FormEvent) => {
+  const handleRequestResetCode = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (resetData.newPassword.length < 6) {
-      toast({ title: "خطأ", description: "كلمة المرور يجب أن تكون 6 أحرف على الأقل", variant: "destructive" });
-      return;
-    }
     setIsResetting(true);
     try {
-      await apiRequest("POST", "/api/auth/reset-password", resetData);
-      toast({ title: "تم بنجاح", description: "تم تغيير كلمة المرور بنجاح" });
-      setResetData({ mobile: "", newPassword: "" });
+      await apiRequest("POST", "/api/auth/request-password-reset", { mobile: resetData.mobile });
+      setResetCodeSent(true);
+      toast({ title: "تحقق من بريدك", description: "إذا كان الرقم مرتبطاً بحساب، فسيصلك رمز على البريد المسجل." });
     } catch (error: any) {
-      toast({ title: "خطأ", description: error.message || "فشل في تغيير كلمة المرور", variant: "destructive" });
+      toast({ title: "خطأ", description: error.message || "تعذر إرسال رمز التحقق", variant: "destructive" });
     } finally {
       setIsResetting(false);
     }
   };
 
+  const handleResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (resetData.newPassword.length < 12) {
+      toast({ title: "خطأ", description: "كلمة المرور الجديدة يجب أن تكون 12 حرفاً على الأقل", variant: "destructive" });
+      return;
+    }
+    setIsResetting(true);
+    try {
+      await apiRequest("POST", "/api/auth/reset-password", resetData);
+      toast({ title: "تم بنجاح", description: "تم تغيير كلمة المرور. يمكنك تسجيل الدخول الآن." });
+      setResetData({ mobile: "", code: "", newPassword: "" });
+      setResetCodeSent(false);
+    } catch (error: any) {
+      toast({ title: "خطأ", description: error.message || "رمز التحقق غير صحيح أو منتهي الصلاحية", variant: "destructive" });
+    } finally {
+      setIsResetting(false);
+    }
+  };
   const inputCls = "h-11 border-gray-200 rounded-xl focus:border-primary focus:ring-primary/20 bg-white text-sm font-medium";
   const labelCls = "text-sm font-semibold text-gray-700 mb-1.5 block";
 
@@ -401,6 +396,7 @@ export default function Login() {
                         <Input
                           id="mobile" placeholder="5x xxx xxxx" dir="ltr"
                           className={`${inputCls} pl-16 text-left`}
+                          autoComplete="username"
                           value={formData.mobile} onChange={handleInputChange} required
                           data-testid="input-mobile"
                         />
@@ -440,23 +436,39 @@ export default function Login() {
                         <DialogContent dir="rtl">
                           <DialogHeader>
                             <DialogTitle>إعادة تعيين كلمة المرور</DialogTitle>
-                            <DialogDescription>أدخل رقم الجوال وكلمة المرور الجديدة.</DialogDescription>
+                            <DialogDescription>
+                              {resetCodeSent
+                                ? "أدخل رمز التحقق المرسل إلى البريد المسجل، ثم اختر كلمة مرور قوية."
+                                : "أدخل رقم الجوال المرتبط بالحساب لإرسال رمز تحقق إلى البريد المسجل."}
+                            </DialogDescription>
                           </DialogHeader>
-                          <form onSubmit={handleResetPassword} className="space-y-4 mt-2">
+                          <form onSubmit={resetCodeSent ? handleResetPassword : handleRequestResetCode} className="space-y-4 mt-2">
                             <div>
                               <Label htmlFor="reset-mobile">رقم الجوال</Label>
                               <div className="relative mt-1.5">
-                                <Input id="reset-mobile" placeholder="5x xxx xxxx" dir="ltr" className="pl-16 text-left" value={resetData.mobile} onChange={handleInputChange} required />
+                                <Input id="reset-mobile" placeholder="5x xxx xxxx" dir="ltr" className="pl-16 text-left" value={resetData.mobile} onChange={handleInputChange} required readOnly={resetCodeSent} />
                                 <div className="absolute left-0 top-0 h-full flex items-center px-3 border-r bg-muted/30 text-muted-foreground rounded-l-md" dir="ltr">+966</div>
                               </div>
                             </div>
-                            <div>
-                              <Label htmlFor="reset-password">كلمة المرور الجديدة</Label>
-                              <Input id="reset-password" type="password" className="mt-1.5" value={resetData.newPassword} onChange={(e) => setResetData((p) => ({ ...p, newPassword: e.target.value }))} required />
-                            </div>
+                            {resetCodeSent && (
+                              <>
+                                <div>
+                                  <Label htmlFor="reset-code">رمز التحقق</Label>
+                                  <Input id="reset-code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} dir="ltr" className="mt-1.5 text-left tracking-[0.4em]" value={resetData.code} onChange={handleInputChange} required />
+                                </div>
+                                <div>
+                                  <Label htmlFor="reset-password">كلمة المرور الجديدة</Label>
+                                  <Input id="reset-password" type="password" autoComplete="new-password" minLength={12} className="mt-1.5" value={resetData.newPassword} onChange={(e) => setResetData((p) => ({ ...p, newPassword: e.target.value }))} required />
+                                  <p className="text-xs text-muted-foreground mt-1">12 حرفاً على الأقل</p>
+                                </div>
+                                <button type="button" className="text-xs text-primary hover:underline" onClick={() => { setResetCodeSent(false); setResetData((p) => ({ ...p, code: "", newPassword: "" })); }}>
+                                  استخدام رقم جوال آخر
+                                </button>
+                              </>
+                            )}
                             <DialogFooter>
                               <Button type="submit" disabled={isResetting} data-testid="button-submit-reset">
-                                {isResetting ? <Loader2 className="animate-spin" /> : "تغيير كلمة المرور"}
+                                {isResetting ? <Loader2 className="animate-spin" /> : resetCodeSent ? "تغيير كلمة المرور" : "إرسال رمز التحقق"}
                               </Button>
                             </DialogFooter>
                           </form>
@@ -474,16 +486,6 @@ export default function Login() {
                       {isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "دخول"}
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={handleBiometricLogin}
-                      disabled={isBiometricPending}
-                      className="w-full h-11 rounded-xl border-2 border-gray-200 bg-white text-gray-600 font-bold text-sm transition-all duration-200 hover:border-primary/40 hover:text-primary hover:bg-primary/3 flex items-center justify-center gap-2"
-                      data-testid="button-biometric-login"
-                    >
-                      {isBiometricPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Fingerprint className="h-5 w-5" />}
-                      الدخول بالبصمة
-                    </button>
                   </form>
                 </motion.div>
               ) : (
@@ -529,11 +531,12 @@ export default function Login() {
                     <div>
                       <label className={labelCls}>كلمة المرور</label>
                       <div className="relative">
-                        <Input id="password" type={showPassword ? "text" : "password"} className={inputCls} value={formData.password} onChange={handleInputChange} required autoComplete="new-password" data-testid="input-register-password" />
+                        <Input id="password" type={showPassword ? "text" : "password"} className={inputCls} value={formData.password} onChange={handleInputChange} required minLength={12} autoComplete="new-password" data-testid="input-register-password" />
                         <button type="button" className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition-colors" onClick={() => setShowPassword(!showPassword)}>
                           {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                         </button>
                       </div>
+                      <p className="text-xs text-gray-400 mt-1">12 حرفاً على الأقل</p>
                     </div>
 
                     <button

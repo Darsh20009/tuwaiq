@@ -9,7 +9,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Loader2, Megaphone, Plus, Edit, Trash2, Eye, EyeOff, GripVertical, X } from "lucide-react";
+import { Loader2, Megaphone, Plus, Edit, Trash2, Eye, EyeOff, GripVertical, X, Download } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { SidebarTrigger } from "@/components/ui/sidebar";
@@ -46,6 +46,8 @@ const EMPTY_FORM = {
   badgeColor: "bg-primary/10 text-primary",
   isActive: true,
   sortOrder: 99,
+  goalAmount: 0,
+  amountOptions: [100, 250, 500, 1000],
   tiers: [{ ...EMPTY_TIER }, { ...EMPTY_TIER }, { ...EMPTY_TIER }],
 };
 
@@ -84,6 +86,8 @@ export default function AdminCampaigns() {
       badgeColor: c.badgeColor || "bg-primary/10 text-primary",
       isActive: c.isActive ?? true,
       sortOrder: c.sortOrder ?? 99,
+      goalAmount: Number(c.goalAmount) || 0,
+      amountOptions: Array.isArray(c.amountOptions) && c.amountOptions.length ? c.amountOptions.map(Number) : [100, 250, 500, 1000],
       tiers,
     });
     setEditingId(c.id);
@@ -92,7 +96,11 @@ export default function AdminCampaigns() {
 
   const saveMutation = useMutation({
     mutationFn: async () => {
-      const payload = { ...form, tiers: form.tiers.filter(t => t.label || t.amount) };
+      const payload = {
+        ...form,
+        amountOptions: form.amountOptions.filter((amount) => Number.isFinite(amount) && amount > 0),
+        tiers: form.tiers.filter(t => t.label || t.amount),
+      };
       if (editingId) {
         await apiRequest("PUT", `/api/admin/campaigns/${editingId}`, payload);
       } else {
@@ -121,14 +129,28 @@ export default function AdminCampaigns() {
 
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
-      await apiRequest("DELETE", `/api/admin/campaigns/${id}`, {});
+      const response = await apiRequest("DELETE", `/api/admin/campaigns/${id}`, {});
+      return response.json();
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ["/api/admin/campaigns"] });
       queryClient.invalidateQueries({ queryKey: ["/api/campaigns"] });
-      toast({ title: "✓ تم حذف الحملة" });
+      toast({ title: result.message || (result.archived ? "أُرشفت الحملة لحفظ التبرعات" : "تم حذف الحملة") });
     },
     onError: () => toast({ title: "خطأ في الحذف", variant: "destructive" }),
+  });
+
+  const importDefaultsMutation = useMutation({
+    mutationFn: async () => {
+      const response = await apiRequest("POST", "/api/admin/campaigns/import-defaults", {});
+      return response.json();
+    },
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/campaigns"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/campaigns"] });
+      toast({ title: "تم تجهيز الحملات الافتراضية", description: `أُضيف ${result.created} وتُرك ${result.skipped} موجوداً دون تغيير.` });
+    },
+    onError: () => toast({ title: "تعذر تجهيز الحملات", variant: "destructive" }),
   });
 
   const setTier = (index: number, field: "label" | "amount", value: string) => {
@@ -139,43 +161,13 @@ export default function AdminCampaigns() {
 
   const addTier = () => setForm({ ...form, tiers: [...form.tiers, { ...EMPTY_TIER }] });
   const removeTier = (index: number) => setForm({ ...form, tiers: form.tiers.filter((_, i) => i !== index) });
+  const updateAmountOption = (index: number, value: number) => {
+    const amountOptions = [...form.amountOptions];
+    amountOptions[index] = value;
+    setForm({ ...form, amountOptions });
+  };
 
   const list = campaigns || [];
-
-  const DEFAULT_CAMPAIGNS = [
-    {
-      id: "water",
-      title: "سقيا الماء",
-      subtitle: "الماء أساس الحياة، ساهم في توفير المياه للمحتاجين",
-      color: "from-cyan-500 to-teal-600",
-      badge: "جارية",
-      badgeColor: "bg-cyan-100 text-cyan-800",
-      isActive: true,
-      tiers: [{ label: "فرد", amount: "50 ر.س" }, { label: "أسرة", amount: "100 ر.س" }, { label: "وقف", amount: "500 ر.س" }]
-    },
-    {
-      id: "ramadan",
-      title: "سلة رمضانية",
-      subtitle: "سلة غذائية متكاملة للأسر المحتاجة في شهر رمضان",
-      color: "from-amber-500 to-orange-600",
-      badge: "رمضان",
-      badgeColor: "bg-amber-100 text-amber-800",
-      isActive: true,
-      tiers: [{ label: "سهم", amount: "100 ر.س" }, { label: "سلتين", amount: "200 ر.s" }, { label: "عائلة", amount: "500 ر.س" }]
-    },
-    {
-      id: "iftar",
-      title: "إفطار صائم",
-      subtitle: "من فطّر صائماً كان له مثل أجره",
-      color: "from-emerald-500 to-green-700",
-      badge: "رمضان",
-      badgeColor: "bg-emerald-100 text-emerald-800",
-      isActive: true,
-      tiers: [{ label: "وجبة", amount: "15 ر.س" }, { label: "10 وجبات", amount: "150 ر.س" }, { label: "50 وجبة", amount: "750 ر.س" }]
-    }
-  ];
-
-  const displayList = list.length > 0 ? list : DEFAULT_CAMPAIGNS;
 
   return (
     <div className="p-4 md:p-6 space-y-5 max-w-6xl mx-auto" dir="rtl">
@@ -186,13 +178,19 @@ export default function AdminCampaigns() {
           <Megaphone className="h-5 w-5 text-primary" />
           <div>
             <h1 className="text-xl font-black">إدارة الحملات</h1>
-            <p className="text-xs text-muted-foreground">{displayList.length} حملة — تحكم كامل في بطاقات الصفحة الرئيسية</p>
+            <p className="text-xs text-muted-foreground">{list.length} حملة — تحكم كامل في بطاقات الصفحة الرئيسية</p>
           </div>
         </div>
-        <Button onClick={openAdd} className="gap-2" data-testid="button-add-campaign">
-          <Plus className="h-4 w-4" />
-          حملة جديدة
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" onClick={() => importDefaultsMutation.mutate()} disabled={importDefaultsMutation.isPending} className="gap-2">
+            {importDefaultsMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+            استعادة الحملات الافتراضية
+          </Button>
+          <Button onClick={openAdd} className="gap-2" data-testid="button-add-campaign">
+            <Plus className="h-4 w-4" />
+            حملة جديدة
+          </Button>
+        </div>
       </div>
 
       {isLoading ? (
@@ -200,8 +198,15 @@ export default function AdminCampaigns() {
           <Loader2 className="h-8 w-8 animate-spin text-primary" />
         </div>
       ) : (
+        list.length === 0 ? (
+          <Card className="py-12 text-center text-muted-foreground">
+            <CardContent>
+              لا توجد حملات بعد. أضف حملة جديدة أو استعد الحملات الافتراضية.
+            </CardContent>
+          </Card>
+        ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {displayList.map((c: any) => (
+          {list.map((c: any) => (
             <Card key={c.id} className={`overflow-hidden transition-all ${!c.isActive ? "opacity-50 grayscale" : ""}`} data-testid={`card-campaign-${c.id}`}>
               <div className={`h-2 bg-gradient-to-l ${c.color}`} />
               <div className="relative aspect-video overflow-hidden bg-muted">
@@ -226,6 +231,17 @@ export default function AdminCampaigns() {
                   <h3 className="font-black text-base">{c.title}</h3>
                   {c.subtitle && <p className="text-xs text-muted-foreground line-clamp-2 mt-0.5">{c.subtitle}</p>}
                 </div>
+                {Number(c.goalAmount) > 0 && (
+                  <div className="rounded-lg bg-muted/50 p-2 text-xs">
+                    <div className="flex justify-between">
+                      <span>المحصّل: {Number(c.currentAmount || 0).toLocaleString("ar-SA")} ر.س</span>
+                      <span>الهدف: {Number(c.goalAmount).toLocaleString("ar-SA")} ر.س</span>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-muted mt-2 overflow-hidden">
+                      <div className="h-full bg-primary" style={{ width: `${Math.min(100, Number(c.currentAmount || 0) / Number(c.goalAmount) * 100)}%` }} />
+                    </div>
+                  </div>
+                )}
                 {Array.isArray(c.tiers) && c.tiers.length > 0 && (
                   <div className="grid grid-cols-3 gap-1.5">
                     {c.tiers.slice(0, 3).map((t: any, i: number) => (
@@ -255,7 +271,7 @@ export default function AdminCampaigns() {
                       size="sm"
                       variant="ghost"
                       className="h-8 w-8 p-0 text-destructive hover:text-destructive hover:bg-destructive/10"
-                      onClick={() => { if (confirm("حذف هذه الحملة نهائياً؟")) deleteMutation.mutate(c.id); }}
+                       onClick={() => { if (confirm("إذا وُجدت تبرعات مرتبطة ستُؤرشف الحملة لحفظ السجل. متابعة؟")) deleteMutation.mutate(c.id); }}
                       disabled={deleteMutation.isPending}
                       data-testid={`button-delete-campaign-${c.id}`}
                     >
@@ -267,6 +283,7 @@ export default function AdminCampaigns() {
             </Card>
           ))}
         </div>
+        )
       )}
 
       <Dialog open={showDialog} onOpenChange={setShowDialog}>
@@ -285,6 +302,10 @@ export default function AdminCampaigns() {
                 <Input value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} placeholder="سقيا الماء، السلة الرمضانية..." data-testid="input-campaign-title" />
               </div>
               <div className="col-span-2 space-y-2">
+                <Label className="text-xs font-bold">الهدف المالي للحملة (ريال)</Label>
+                <Input type="number" min={0} max={1000000000} value={form.goalAmount} onChange={e => setForm({ ...form, goalAmount: Number(e.target.value) })} placeholder="0" data-testid="input-campaign-goal" />
+              </div>
+              <div className="col-span-2 space-y-2">
                 <Label className="text-xs font-bold">العنوان الفرعي (حديث أو اقتباس)</Label>
                 <Textarea value={form.subtitle} onChange={e => setForm({ ...form, subtitle: e.target.value })} placeholder="قال رسول الله ﷺ: «...»" rows={2} className="text-sm resize-none" data-testid="input-campaign-subtitle" />
               </div>
@@ -296,6 +317,25 @@ export default function AdminCampaigns() {
               label="صورة الحملة (تظهر كخلفية للبطاقة)"
               testId="campaign-image"
             />
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <Label className="text-xs font-bold">مبالغ التبرع السريع (ريال)</Label>
+                <Button type="button" variant="outline" size="sm" disabled={form.amountOptions.length >= 8} onClick={() => setForm({ ...form, amountOptions: [...form.amountOptions, 100] })}>
+                  <Plus className="h-3 w-3 ml-1" /> مبلغ
+                </Button>
+              </div>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                {form.amountOptions.map((amount, index) => (
+                  <div key={index} className="flex gap-1">
+                    <Input type="number" min={1} max={1000000} value={amount} onChange={(event) => updateAmountOption(index, Number(event.target.value))} aria-label={`مبلغ التبرع ${index + 1}`} />
+                    <Button type="button" variant="ghost" size="icon" aria-label="حذف المبلغ" onClick={() => setForm({ ...form, amountOptions: form.amountOptions.filter((_, i) => i !== index) })}>
+                      <X className="h-4 w-4" />
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            </div>
 
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">

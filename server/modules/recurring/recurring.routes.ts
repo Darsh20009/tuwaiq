@@ -3,6 +3,7 @@ import { requireAuth } from "../../core/auth.middleware";
 import { RecurringDonationModel } from "../../models/RecurringDonation.model";
 import { initiateRajhi } from "../payments/payments.service";
 import { sendEmail } from "../../mail";
+import { validateDonationTarget } from "../donations/donations.service";
 
 const router = Router();
 
@@ -61,12 +62,29 @@ export async function processDueRecurring(): Promise<{ processed: number; errors
 
   for (const item of due) {
     try {
+      try {
+        await validateDonationTarget({
+          amount: item.amount,
+          type: item.type || "general",
+          serviceId: item.serviceId?.toString(),
+          campaignId: item.campaignId?.toString(),
+        });
+      } catch {
+        await RecurringDonationModel.findByIdAndUpdate(item._id, {
+          status: "paused",
+          nextChargeDate: undefined,
+        });
+        errors++;
+        console.warn(`[Recurring] Paused ${item._id}: donation target is no longer available`);
+        continue;
+      }
       const { redirectUrl } = await initiateRajhi({
         amount: item.amount,
         donorName: item.donorName || "متبرع كريم",
         donorEmail: item.donorEmail || "",
         donorPhone: item.donorPhone || "",
         donationType: item.type || "general",
+        serviceId: item.serviceId?.toString(),
         userId: item.userId?.toString(),
         campaignId: item.campaignId?.toString(),
       });
@@ -122,7 +140,7 @@ router.get("/", requireAuth, async (req, res) => {
 router.post("/", requireAuth, async (req, res) => {
   try {
     const {
-      amount, type, campaignId, frequency, duration,
+      amount, type, serviceId, campaignId, frequency, duration,
       paymentMethod, donorName, donorEmail, donorPhone,
     } = req.body;
 
@@ -137,6 +155,12 @@ router.post("/", requireAuth, async (req, res) => {
       return res.status(400).json({ success: false, message: "المدة خارج النطاق المسموح به" });
     }
 
+    const linkedService = await validateDonationTarget({
+      amount: Number(amount),
+      type: type || "general",
+      serviceId: serviceId ? String(serviceId) : undefined,
+      campaignId: campaignId ? String(campaignId) : undefined,
+    });
     const nextChargeDate = calcNextDate(frequency as "daily" | "monthly");
 
     const item = await RecurringDonationModel.create({
@@ -144,6 +168,10 @@ router.post("/", requireAuth, async (req, res) => {
       amount,
       type: type || "general",
       campaignId: campaignId || undefined,
+      serviceId: linkedService?._id,
+      serviceKey: linkedService?.key,
+      serviceTitleSnapshot: linkedService?.title,
+      serviceSlugSnapshot: linkedService?.slug,
       frequency,
       duration,
       chargesRemaining: duration - 1,
@@ -160,7 +188,7 @@ router.post("/", requireAuth, async (req, res) => {
     res.json({ success: true, data: item });
   } catch (err: any) {
     console.error("[Recurring] create error:", err);
-    res.status(500).json({ success: false, message: "خطأ في الخادم" });
+    res.status(err?.statusCode || 400).json({ success: false, message: err?.message || "خطأ في الخادم" });
   }
 });
 

@@ -1,6 +1,6 @@
 import { Switch, Route } from "wouter";
 import { queryClient } from "./lib/queryClient";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/not-found";
@@ -97,7 +97,6 @@ import { DeliverySidebar } from "@/components/DeliverySidebar";
 import { useAuth } from "@/hooks/use-auth";
 import { useLocation } from "wouter";
 import { ChevronRight, AlertTriangle, RefreshCw } from "lucide-react";
-import { BiometricPromptDialog } from "@/components/BiometricPromptDialog";
 import React from "react";
 
 const DASHBOARD_ROOTS = ["/admin", "/employee", "/delivery"];
@@ -511,13 +510,60 @@ function Router() {
 function AppInner() {
   const [location] = useLocation();
   const isInternalPage = location.startsWith("/admin") || location.startsWith("/employee") || location.startsWith("/delivery");
+  const { data: siteSettings = {} } = useQuery<any>({
+    queryKey: ["/api/settings"],
+    queryFn: async () => {
+      const response = await fetch("/api/settings");
+      return response.ok ? response.json() : {};
+    },
+    staleTime: 60_000,
+  });
+  React.useEffect(() => {
+    const hexToHsl = (value: unknown) => {
+      if (typeof value !== "string" || !/^#[0-9a-f]{6}$/i.test(value)) return null;
+      const red = parseInt(value.slice(1, 3), 16) / 255;
+      const green = parseInt(value.slice(3, 5), 16) / 255;
+      const blue = parseInt(value.slice(5, 7), 16) / 255;
+      const max = Math.max(red, green, blue);
+      const min = Math.min(red, green, blue);
+      const delta = max - min;
+      let hue = 0;
+      if (delta) {
+        if (max === red) hue = ((green - blue) / delta) % 6;
+        else if (max === green) hue = (blue - red) / delta + 2;
+        else hue = (red - green) / delta + 4;
+      }
+      hue = (hue * 60 + 360) % 360;
+      const lightness = (max + min) / 2;
+      const saturation = delta ? delta / (1 - Math.abs(2 * lightness - 1)) : 0;
+      return `${Math.round(hue)} ${Math.round(saturation * 100)}% ${Math.round(lightness * 100)}%`;
+    };
+    const root = document.documentElement;
+    const primary = hexToHsl(siteSettings.brandPrimaryColor);
+    const accent = hexToHsl(siteSettings.brandAccentColor);
+    if (primary) {
+      root.style.setProperty("--primary", primary);
+      root.style.setProperty("--ring", primary);
+      root.style.setProperty("--sidebar-primary", primary);
+    } else {
+      root.style.removeProperty("--primary");
+      root.style.removeProperty("--ring");
+      root.style.removeProperty("--sidebar-primary");
+    }
+    if (accent) {
+      root.style.setProperty("--accent", accent);
+      root.style.setProperty("--gold", accent);
+    } else {
+      root.style.removeProperty("--accent");
+      root.style.removeProperty("--gold");
+    }
+  }, [siteSettings.brandPrimaryColor, siteSettings.brandAccentColor]);
   return (
     <>
       <Router />
       <PaymentOverlay />
       <PushNotificationPrompt />
       {!isInternalPage && <WhatsAppButton />}
-      {!isInternalPage && <BiometricPromptDialog />}
     </>
   );
 }

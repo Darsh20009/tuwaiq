@@ -13,6 +13,15 @@ export function Footer() {
     },
     staleTime: 30_000,
   });
+  const { data: siteSettings = {} } = useQuery<any>({
+    queryKey: ["/api/settings"],
+    queryFn: async () => {
+      const response = await fetch("/api/settings");
+      return response.ok ? response.json() : {};
+    },
+    staleTime: 60_000,
+  });
+  const siteName = siteSettings.siteName || "جمعية طويق للخدمات الإنسانية";
 
   return (
     <footer className="bg-gradient-to-b from-gray-900 to-gray-950 text-white pt-16 pb-8">
@@ -23,13 +32,13 @@ export function Footer() {
           <div className="lg:col-span-2 space-y-6">
             <div className="flex items-center gap-4">
               <img
-                src="/images/logo.jpeg"
-                alt="جمعية طويق للخدمات الإنسانية"
+                src={siteSettings.logoUrl || "/images/logo.jpeg"}
+                alt={siteName}
                 className="w-16 h-16 rounded-2xl shadow-lg border-2 border-white/20 object-cover"
               />
               <div>
-                <h3 className="text-2xl font-bold font-heading">طويق</h3>
-                <p className="text-white/70 text-sm">للخدمات الإنسانية</p>
+                <h3 className="text-2xl font-bold font-heading">{siteName}</h3>
+                {siteSettings.siteNameEn && <p className="text-white/70 text-sm">{siteSettings.siteNameEn}</p>}
               </div>
             </div>
             <p className="text-white/70 leading-relaxed">

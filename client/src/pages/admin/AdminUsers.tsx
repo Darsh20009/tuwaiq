@@ -648,9 +648,10 @@ export default function AdminUsers() {
                   type={showPwd ? "text" : "password"}
                   value={form.password}
                   onChange={(e) => setForm({ ...form, password: e.target.value })}
-                  placeholder="••••••••"
+                  placeholder="12 حرفاً على الأقل"
                   className="pl-10"
                   data-testid="input-add-password"
+                  minLength={12}
                 />
                 <button type="button" onClick={() => setShowPwd(!showPwd)} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
                   {showPwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -701,7 +702,7 @@ export default function AdminUsers() {
               <Button
                 className="flex-1"
                 onClick={() => createMutation.mutate(form)}
-                disabled={createMutation.isPending || !form.name || !form.mobile || !form.password}
+                disabled={createMutation.isPending || !form.name || !form.mobile || form.password.length < 12}
                 data-testid="button-add-submit"
               >
                 {createMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin ml-2" /> : <Plus className="h-4 w-4 ml-2" />}
@@ -817,7 +818,7 @@ export default function AdminUsers() {
             </div>
             <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-start gap-2">
               <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
-              <p className="text-xs text-amber-800">سيتم تغيير كلمة المرور فوراً. تأكد من إبلاغ المستخدم بالكلمة الجديدة.</p>
+              <p className="text-xs text-amber-800">استخدم كلمة مرور طويلة، ولا ترسلها في رسالة عامة.</p>
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs font-bold">كلمة المرور الجديدة</Label>
@@ -826,9 +827,10 @@ export default function AdminUsers() {
                   type={showNewPwd ? "text" : "password"}
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="6 أحرف على الأقل"
+                  placeholder="12 حرفاً على الأقل"
                   className="pl-10"
                   data-testid="input-new-password"
+                  minLength={12}
                 />
                 <button type="button" onClick={() => setShowNewPwd(!showNewPwd)} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
                   {showNewPwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -839,7 +841,7 @@ export default function AdminUsers() {
               <Button
                 className="flex-1 bg-amber-600 hover:bg-amber-700"
                 onClick={() => resetPasswordMutation.mutate({ id: showResetPwd.id || showResetPwd._id, password: newPassword })}
-                disabled={resetPasswordMutation.isPending || newPassword.length < 6}
+                disabled={resetPasswordMutation.isPending || newPassword.length < 12}
                 data-testid="button-reset-pwd-submit"
               >
                 {resetPasswordMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin ml-2" /> : <Lock className="h-4 w-4 ml-2" />}

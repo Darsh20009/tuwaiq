@@ -7,6 +7,7 @@ export interface ICampaign extends Document {
   descriptionAr?: string;
   goalAmount: number;
   currentAmount: number;
+  amountOptions: number[];
   startDate?: Date;
   endDate?: Date;
   status: "active" | "completed" | "draft" | "paused";
@@ -24,6 +25,7 @@ const CampaignSchema = new Schema<ICampaign>(
     descriptionAr: { type: String },
     goalAmount: { type: Number, required: true, min: 0 },
     currentAmount: { type: Number, default: 0 },
+    amountOptions: { type: [Number], default: [] },
     startDate: { type: Date },
     endDate: { type: Date },
     status: {

@@ -3,7 +3,7 @@ import {
   DollarSign, UserCheck, Newspaper, Image, CreditCard, BarChart3, Globe, Home,
   ChevronRight, Shield, Truck, Package, Heart, Clock, CalendarDays, Bell,
   TrendingUp, ArrowLeftRight, MessageSquare, Calculator, Code2, Megaphone,
-  Send, Inbox, Activity, Award, Bot, MonitorSmartphone, Heart,
+  Send, Inbox, Activity, Award, Bot, MonitorSmartphone,
 } from "lucide-react";
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarMenu,

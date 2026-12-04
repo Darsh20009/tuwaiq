@@ -5,6 +5,10 @@ export interface IRecurringDonation extends Document {
   amount: number;
   type: string;
   campaignId?: mongoose.Types.ObjectId;
+  serviceId?: mongoose.Types.ObjectId;
+  serviceKey?: string;
+  serviceTitleSnapshot?: string;
+  serviceSlugSnapshot?: string;
   frequency: "daily" | "monthly";
   duration: number;
   chargesRemaining: number;
@@ -27,6 +31,10 @@ const RecurringDonationSchema = new Schema<IRecurringDonation>(
     amount: { type: Number, required: true, min: 1, max: 1000000 },
     type: { type: String, default: "general" },
     campaignId: { type: Schema.Types.ObjectId, ref: "Campaign" },
+    serviceId: { type: Schema.Types.ObjectId, ref: "Service" },
+    serviceKey: { type: String },
+    serviceTitleSnapshot: { type: String },
+    serviceSlugSnapshot: { type: String },
     frequency: { type: String, enum: ["daily", "monthly"], required: true },
     duration: { type: Number, required: true, min: 1 },
     chargesRemaining: { type: Number, default: 0 },

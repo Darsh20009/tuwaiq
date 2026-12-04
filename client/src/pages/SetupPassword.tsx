@@ -43,7 +43,7 @@ export default function SetupPassword() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (password.length < 8) { toast({ title: "كلمة المرور قصيرة جداً", description: "يجب أن تكون 8 أحرف على الأقل", variant: "destructive" }); return; }
+    if (password.length < 12) { toast({ title: "كلمة المرور قصيرة جداً", description: "يجب أن تكون 12 حرفاً على الأقل", variant: "destructive" }); return; }
     if (password !== confirm) { toast({ title: "كلمتا المرور غير متطابقتين", variant: "destructive" }); return; }
     setSubmitting(true);
     try {
@@ -132,11 +132,12 @@ export default function SetupPassword() {
                       <Lock className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                       <Input
                         type={showPw ? "text" : "password"}
-                        placeholder="8 أحرف على الأقل"
+                        placeholder="12 حرفاً على الأقل"
                         value={password}
                         onChange={e => setPassword(e.target.value)}
                         className="pr-10 pl-10"
                         data-testid="input-password"
+                        minLength={12}
                         required
                       />
                       <button type="button" className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" onClick={() => setShowPw(!showPw)}>

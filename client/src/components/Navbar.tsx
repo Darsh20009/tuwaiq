@@ -44,6 +44,16 @@ export function Navbar() {
     },
     staleTime: 30_000,
   });
+  const { data: siteSettings = {} } = useQuery<any>({
+    queryKey: ["/api/settings"],
+    queryFn: async () => {
+      const response = await fetch("/api/settings");
+      return response.ok ? response.json() : {};
+    },
+    staleTime: 60_000,
+  });
+  const siteName = siteSettings.siteName || "جمعية طويق للخدمات الإنسانية";
+  const logoUrl = siteSettings.logoUrl || "/images/logo.jpeg";
   const serviceLinks = managedServices.map((service) => {
     const theme = getServiceTheme(service.theme);
     return {
@@ -270,10 +280,10 @@ export function Navbar() {
                   {/* ── Header ── */}
                   <div className="flex items-center gap-3 px-4 py-4 border-b" style={{ borderColor: "hsl(152 20% 88%)", background: "hsl(152 42% 28%)" }}>
                     <div className="w-10 h-10 rounded-lg overflow-hidden border-2 border-white/30 shrink-0">
-                      <img src="/images/logo.jpeg" alt="طويق" className="w-full h-full object-cover" />
+                      <img src={logoUrl} alt={siteName} className="w-full h-full object-cover" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <h2 className="font-black font-heading text-sm leading-tight text-white">جمعية طويق للخدمات الإنسانية</h2>
+                      <h2 className="font-black font-heading text-sm leading-tight text-white">{siteName}</h2>
                       <p className="text-[10px] mt-0.5 text-white/70">رقم الترخيص: ٦٥٧٣</p>
                     </div>
                   </div>
@@ -468,11 +478,11 @@ export function Navbar() {
             </div>
             <Link href="/" className="flex items-center gap-3 shrink-0" data-testid="link-logo">
               <div className="w-11 h-11 rounded-xl overflow-hidden shadow border border-white/60 shrink-0">
-                <img src="/images/logo.jpeg" alt="طويق" className="w-full h-full object-cover" />
+                <img src={logoUrl} alt={siteName} className="w-full h-full object-cover" />
               </div>
               <div className="hidden sm:block text-right">
-                <div className="text-[20px] font-black font-heading leading-tight" style={{ color: "hsl(152 42% 28%)" }}>طويق</div>
-                <div className="text-[11px] font-medium leading-none mt-0.5" style={{ color: "#304f6d" }}>للخدمات الإنسانية</div>
+                <div className="text-[20px] font-black font-heading leading-tight" style={{ color: "hsl(152 42% 28%)" }}>{siteSettings.siteName || "طويق"}</div>
+                <div className="text-[11px] font-medium leading-none mt-0.5" style={{ color: "#304f6d" }}>{siteSettings.siteNameEn || "للخدمات الإنسانية"}</div>
               </div>
             </Link>
             <div className="hidden lg:flex items-center gap-0">

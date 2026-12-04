@@ -47,9 +47,10 @@ export default function Campaigns() {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
             {campaigns?.filter(c => c.status === "active").map((campaign) => {
-              const currentAmount = campaign.currentAmount || 0;
-              const goalAmount = campaign.goalAmount || 1;
-              const progress = Math.min(100, (currentAmount / goalAmount) * 100);
+              const currentAmount = Number(campaign.currentAmount) || 0;
+              const goalAmount = Number(campaign.goalAmount) || 0;
+              const amountOptions = Array.isArray(campaign.amountOptions) ? campaign.amountOptions : [];
+              const progress = goalAmount > 0 ? Math.min(100, (currentAmount / goalAmount) * 100) : 0;
               return (
                 <Card key={campaign._id || campaign.id} className="overflow-hidden hover-elevate transition-all border-none shadow-md">
                   {campaign.image && (
@@ -70,27 +71,33 @@ export default function Campaigns() {
                     </p>
                     <div className="space-y-2">
                       <div className="flex justify-between text-sm font-medium">
-                        <span>تم جمع: {campaign.currentAmount.toLocaleString()} ريال</span>
-                        <span>الهدف: {campaign.goalAmount.toLocaleString()} ريال</span>
+                        <span>تم جمع: {currentAmount.toLocaleString("ar-SA")} ريال</span>
+                        <span>{goalAmount > 0 ? `الهدف: ${goalAmount.toLocaleString()} ريال` : "الهدف غير محدد"}</span>
                       </div>
-                      <Progress value={progress} className="h-2" />
-                      <p className="text-xs text-left font-bold text-primary">{Math.round(progress)}%</p>
+                      {goalAmount > 0 && (
+                        <>
+                          <Progress value={progress} className="h-2" />
+                          <p className="text-xs text-left font-bold text-primary">{Math.round(progress)}%</p>
+                        </>
+                      )}
                     </div>
                   </CardContent>
                   <CardFooter className="flex-col gap-2">
                     {/* Quick donate amounts */}
-                    <div className="w-full grid grid-cols-4 gap-1.5" dir="rtl">
-                      {[100, 250, 500, 1000].map(amt => (
-                        <button
-                          key={amt}
-                          className="py-1.5 rounded-lg text-xs font-bold border border-primary/20 bg-primary/5 text-primary hover:bg-primary hover:text-white transition-all"
-                          onClick={() => setLocation(`/donate?campaignId=${campaign._id || campaign.id}&campaignName=${encodeURIComponent(campaign.titleAr || campaign.title || "")}&amount=${amt}`)}
-                          data-testid={`button-quick-${campaign._id}-${amt}`}
-                        >
-                          {amt}
-                        </button>
-                      ))}
-                    </div>
+                    {amountOptions.length > 0 && (
+                      <div className="w-full grid grid-cols-2 sm:grid-cols-4 gap-1.5" dir="rtl">
+                        {amountOptions.map((amt) => (
+                          <button
+                            key={amt}
+                            className="py-1.5 rounded-lg text-xs font-bold border border-primary/20 bg-primary/5 text-primary hover:bg-primary hover:text-white transition-all"
+                            onClick={() => setLocation(`/donate?campaignId=${campaign._id || campaign.id}&campaignName=${encodeURIComponent(campaign.titleAr || campaign.title || "")}&amount=${amt}`)}
+                            data-testid={`button-quick-${campaign._id}-${amt}`}
+                          >
+                            {Number(amt).toLocaleString("ar-SA")} ر.س
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     <Link href={`/campaigns/${campaign._id || campaign.id}`} className="w-full">
                       <Button className="w-full font-bold gap-2" data-testid={`button-view-campaign-${campaign._id || campaign.id}`}>
                         <Heart className="w-4 h-4" />

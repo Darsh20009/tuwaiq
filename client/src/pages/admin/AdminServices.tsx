@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, Eye, EyeOff, History, Loader2, Pencil, Plus, RotateCcw, Save, Trash2 } from "lucide-react";
+import { Archive, Eye, EyeOff, History, Loader2, Pencil, Plus, RotateCcw, Save, Trash2, Upload } from "lucide-react";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -70,6 +70,8 @@ export default function AdminServices() {
   const [form, setForm] = useState<ServiceInput>(emptyForm);
   const [amountsText, setAmountsText] = useState("15, 50, 100");
   const [showHistory, setShowHistory] = useState(false);
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
+  const imageInputRef = useRef<HTMLInputElement>(null);
 
   const { data: services = [], isLoading } = useQuery<ManagedService[]>({
     queryKey: ["/api/admin/services"],
@@ -160,6 +162,7 @@ export default function AdminServices() {
   });
 
   const previewIcon = useMemo(() => getServiceIcon(form.icon), [form.icon]);
+  const PreviewIcon = previewIcon;
   const previewTheme = getServiceTheme(form.theme);
 
   useEffect(() => {
@@ -184,6 +187,25 @@ export default function AdminServices() {
   };
 
   const update = <K extends keyof ServiceInput>(key: K, value: ServiceInput[K]) => setForm((current) => ({ ...current, [key]: value }));
+
+  const uploadImage = async (file?: File) => {
+    if (!file) return;
+    setIsUploadingImage(true);
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const response = await fetch("/api/upload", { method: "POST", body, credentials: "include" });
+      const result = await response.json();
+      if (!response.ok || !result.url) throw new Error(result.message || "تعذر رفع الصورة");
+      update("imageUrl", result.url);
+      toast({ title: "تم رفع الصورة" });
+    } catch (error) {
+      toast({ title: "تعذر رفع الصورة", description: error instanceof Error ? error.message : "حاول مرة أخرى", variant: "destructive" });
+    } finally {
+      setIsUploadingImage(false);
+      if (imageInputRef.current) imageInputRef.current.value = "";
+    }
+  };
 
   const setStatusAndSave = (service: ManagedService, status: ServiceInput["status"]) => {
     const nextForm = { ...formFromService(service), status };
@@ -274,7 +296,15 @@ export default function AdminServices() {
                 <Field label="اسم الخدمة" value={form.title} onChange={(value) => update("title", value)} required />
                 <Field label="اسم إنجليزي اختياري" value={form.titleEn || ""} onChange={(value) => update("titleEn", value)} />
                 <Field label="رابط الخدمة" value={form.slug} onChange={(value) => update("slug", value.toLowerCase().replace(/[^a-z0-9-]/g, "-"))} hint="أحرف إنجليزية صغيرة وأرقام وشرطة" required dir="ltr" />
-                <Field label="رابط صورة آمن" value={form.imageUrl || ""} onChange={(value) => update("imageUrl", value)} dir="ltr" placeholder="/posters/example.png أو https://..." />
+                <div className="space-y-2">
+                  <Label>صورة الخدمة</Label>
+                  <Input value={form.imageUrl || ""} dir="ltr" placeholder="/posters/example.png أو https://..." onChange={(event) => update("imageUrl", event.target.value)} />
+                  <input ref={imageInputRef} type="file" accept="image/*" className="hidden" onChange={(event) => uploadImage(event.target.files?.[0])} />
+                  <Button type="button" variant="outline" size="sm" onClick={() => imageInputRef.current?.click()} disabled={isUploadingImage}>
+                    {isUploadingImage ? <Loader2 className="w-4 h-4 ml-2 animate-spin" /> : <Upload className="w-4 h-4 ml-2" />}
+                    رفع صورة
+                  </Button>
+                </div>
                 <Field label="المبالغ المقترحة بالريال" value={amountsText} onChange={setAmountsText} hint="افصل المبالغ بفاصلة، مثال: 50, 100, 500" dir="ltr" />
                 <Field label="الحد الأدنى" type="number" value={String(form.minAmount)} onChange={(value) => update("minAmount", Number(value))} />
                 <Field label="الحد الأعلى" type="number" value={String(form.maxAmount)} onChange={(value) => update("maxAmount", Number(value))} />
@@ -329,7 +359,7 @@ export default function AdminServices() {
             <div className={`h-36 bg-gradient-to-br ${previewTheme.gradient} relative`}>
               {form.imageUrl && <img src={form.imageUrl} alt="" className="absolute inset-0 w-full h-full object-cover opacity-70" />}
               <div className="absolute inset-0 bg-gradient-to-t from-black/70 to-transparent" />
-              <previewIcon className="absolute top-4 right-4 w-8 h-8 text-white" />
+              <PreviewIcon className="absolute top-4 right-4 w-8 h-8 text-white" />
               <h3 className="absolute bottom-4 right-4 left-4 text-white text-xl font-black">{form.title || "معاينة الخدمة"}</h3>
             </div>
             <CardContent className="p-5 space-y-4">

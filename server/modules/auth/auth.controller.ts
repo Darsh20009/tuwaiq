@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import { authService } from "./auth.service";
 import { handleError } from "../../core";
+import { toPublicUser } from "../../core/authSecurity";
 
 export class AuthController {
   async register(req: Request, res: Response) {
@@ -24,7 +25,7 @@ export class AuthController {
       res.status(201).json({
         success: true,
         message: "تم التسجيل بنجاح",
-        data: { user, accessToken }
+        data: { user: toPublicUser(user) }
       });
     } catch (err) {
       handleError(err, res);
@@ -52,7 +53,7 @@ export class AuthController {
       res.status(200).json({
         success: true,
         message: "تم تسجيل الدخول بنجاح",
-        data: { user, accessToken }
+        data: { user: toPublicUser(user) }
       });
     } catch (err) {
       handleError(err, res);
@@ -84,7 +85,7 @@ export class AuthController {
       const user = await authService.getMe(currentUser.userId);
       res.status(200).json({
         success: true,
-        data: user
+        data: toPublicUser(user)
       });
     } catch (err) {
       handleError(err, res);
@@ -93,7 +94,7 @@ export class AuthController {
 
   async refresh(req: Request, res: Response) {
     try {
-      const token = req.cookies?.refreshToken || req.body.refreshToken;
+      const token = req.cookies?.refreshToken;
       if (!token) {
         return res.status(401).json({ success: false, message: "رمز التحديث مطلوب" });
       }
@@ -116,7 +117,7 @@ export class AuthController {
 
       res.status(200).json({
         success: true,
-        data: { accessToken }
+        message: "تم تحديث الجلسة بنجاح"
       });
     } catch (err) {
       handleError(err, res);

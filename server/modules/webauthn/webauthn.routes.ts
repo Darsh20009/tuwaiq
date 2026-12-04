@@ -1,6 +1,5 @@
 import { Router } from "express";
 import { randomBytes } from "crypto";
-import { storage } from "../../storage";
 import { usersCollection } from "../../db";
 import { ObjectId } from "mongodb";
 
@@ -13,81 +12,15 @@ router.get("/challenge", (req, res) => {
   res.json({ challenge });
 });
 
-// Register credential
-router.post("/register", async (req, res) => {
-  if (!req.isAuthenticated()) {
-    return res.status(401).json({ message: "يجب تسجيل الدخول لتسجيل البصمة" });
-  }
-
-  const { credential } = req.body;
-  const user = req.user as any;
-
-  if (!credential || !credential.id || !credential.publicKey) {
-    return res.status(400).json({ message: "بيانات البصمة غير مكتملة" });
-  }
-
-  try {
-    const webauthnCredentials = user.webauthnCredentials || [];
-    
-    // Check if credential already exists
-    if (webauthnCredentials.find((c: any) => c.id === credential.id)) {
-      return res.status(400).json({ message: "هذه البصمة مسجلة مسبقاً" });
-    }
-
-    webauthnCredentials.push({
-      id: credential.id,
-      publicKey: credential.publicKey,
-      createdAt: new Date()
-    });
-
-    await usersCollection.updateOne(
-      { _id: new ObjectId(String(user.id)) },
-      { $set: { webauthnCredentials, updatedAt: new Date() } }
-    );
-
-    res.json({ success: true, message: "تم تسجيل البصمة بنجاح" });
-  } catch (err) {
-    console.error("WebAuthn register error:", err);
-    res.status(500).json({ message: "خطأ في الخادم" });
-  }
+// The old implementation stored client-provided keys without validating attestation.
+router.post("/register", (_req, res) => {
+  res.status(410).json({ message: "تسجيل الدخول بالبصمة غير متاح حالياً" });
 });
 
-// Authenticate with credential
-router.post("/authenticate", async (req, res) => {
-  const { credentialId, challenge } = req.body;
-  const sessionChallenge = (req.session as any).webauthnChallenge;
-
-  if (!challenge || challenge !== sessionChallenge) {
-    return res.status(400).json({ message: "التحدي غير صالح أو منتهي الصلاحية" });
-  }
-
-  try {
-    // Find user with this credential ID
-    const user = await usersCollection.findOne({
-      "webauthnCredentials.id": credentialId
-    });
-
-    if (!user) {
-      return res.status(401).json({ message: "لم يتم العثور على مستخدم مرتبط بهذه البصمة" });
-    }
-
-    // In a real implementation, we would verify the signature here using the public key
-    // For this task, we are doing a simplified verification as requested
-
-    const mappedUser = {
-      ...user,
-      id: user._id.toString(),
-    };
-    delete (mappedUser as any)._id;
-
-    req.login(mappedUser, (err) => {
-      if (err) return res.status(500).json({ message: "فشل تسجيل الدخول" });
-      res.json(mappedUser);
-    });
-  } catch (err) {
-    console.error("WebAuthn authenticate error:", err);
-    res.status(500).json({ message: "خطأ في الخادم" });
-  }
+// Never create a session from a credential ID alone; use password login until
+// a complete WebAuthn assertion verification flow is implemented.
+router.post("/authenticate", (_req, res) => {
+  res.status(410).json({ message: "تسجيل الدخول بالبصمة غير متاح حالياً" });
 });
 
 // Delete a credential (remove a device)

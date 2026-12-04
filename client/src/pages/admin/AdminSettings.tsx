@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -7,9 +7,10 @@ import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
-import { Loader2, Save, Settings, Phone, Mail, Globe, MapPin, Building2, Percent, CheckCircle2, CreditCard, Eye, EyeOff, ShieldCheck, AlertTriangle, BarChart3, Landmark, ToggleLeft, ToggleRight, Activity, RefreshCw, ChevronDown, ChevronUp, Megaphone, KeyRound, Tent } from "lucide-react";
+import { Loader2, Save, Settings, Phone, Mail, Globe, MapPin, Building2, Percent, CheckCircle2, CreditCard, Eye, EyeOff, ShieldCheck, AlertTriangle, BarChart3, Landmark, ToggleLeft, ToggleRight, Activity, RefreshCw, ChevronDown, ChevronUp, Megaphone, KeyRound, Tent, ArrowUp, ArrowDown, History, RotateCcw, Upload } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { SidebarTrigger } from "@/components/ui/sidebar";
+import { DEFAULT_HOME_SECTIONS, HISTORICAL_DONATION_DEFAULT, HOME_SECTIONS } from "@shared/site-appearance";
 
 // ─── Payment Callbacks Log Component ─────────────────────────────────────────
 
@@ -103,6 +104,7 @@ export default function AdminSettings() {
     website: "",
     totalBeneficiaries: "",
     totalOrganizations: "",
+    historicalDonationTotal: String(HISTORICAL_DONATION_DEFAULT),
     employee_fees_percentage: "10",
     whatsapp: "",
     twitter: "",
@@ -110,6 +112,9 @@ export default function AdminSettings() {
     facebook: "",
     youtube: "",
     logoUrl: "",
+    brandPrimaryColor: "#2e8b57",
+    brandAccentColor: "#bc8a54",
+    homeSections: DEFAULT_HOME_SECTIONS,
     bankName: "",
     bankIban: "",
     bankAccountName: "",
@@ -133,6 +138,9 @@ export default function AdminSettings() {
   });
   const [saved, setSaved] = useState(false);
   const [showSecretKey, setShowSecretKey] = useState(false);
+  const [settingsHistoryOpen, setSettingsHistoryOpen] = useState(false);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+  const logoInputRef = useRef<HTMLInputElement>(null);
 
   const { data: settings, isLoading } = useQuery<any>({
     queryKey: ["/api/admin/settings"],
@@ -141,6 +149,15 @@ export default function AdminSettings() {
       if (!res.ok) return {};
       return res.json();
     },
+  });
+  const { data: settingsRevisions = [], isLoading: isLoadingRevisions } = useQuery<any[]>({
+    queryKey: ["/api/admin/settings/revisions"],
+    queryFn: async () => {
+      const response = await fetch("/api/admin/settings/revisions", { credentials: "include" });
+      if (!response.ok) throw new Error("Failed to load settings history");
+      return response.json();
+    },
+    enabled: settingsHistoryOpen,
   });
 
   useEffect(() => {
@@ -161,6 +178,8 @@ export default function AdminSettings() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/admin/settings"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/settings"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/settings/revisions"] });
       toast({ title: "✓ تم حفظ الإعدادات بنجاح" });
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
@@ -169,6 +188,41 @@ export default function AdminSettings() {
       toast({ title: "خطأ", description: "فشل حفظ الإعدادات", variant: "destructive" });
     },
   });
+  const restoreMutation = useMutation({
+    mutationFn: async (revisionId: string) => {
+      const response = await fetch(`/api/admin/settings/revisions/${revisionId}/restore`, {
+        method: "POST",
+        credentials: "include",
+      });
+      if (!response.ok) throw new Error("Failed to restore settings");
+      return response.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/settings"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/settings"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/settings/revisions"] });
+      toast({ title: "تمت استعادة إعدادات الموقع" });
+    },
+    onError: () => toast({ title: "تعذر استعادة الإعدادات", variant: "destructive" }),
+  });
+  const uploadLogo = async (file?: File) => {
+    if (!file) return;
+    setUploadingLogo(true);
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const response = await fetch("/api/upload", { method: "POST", body, credentials: "include" });
+      const result = await response.json();
+      if (!response.ok || !result.url) throw new Error(result.message || "تعذر رفع الشعار");
+      setForm((current: any) => ({ ...current, logoUrl: result.url }));
+      toast({ title: "تم رفع الشعار" });
+    } catch (error) {
+      toast({ title: "تعذر رفع الشعار", description: error instanceof Error ? error.message : "حاول مرة أخرى", variant: "destructive" });
+    } finally {
+      setUploadingLogo(false);
+      if (logoInputRef.current) logoInputRef.current.value = "";
+    }
+  };
 
   const Field = ({ label, fieldKey, placeholder, type = "text", icon: Icon, dir }: any) => (
     <div className="space-y-2">
@@ -187,6 +241,27 @@ export default function AdminSettings() {
     </div>
   );
 
+  const storedHomeSections = Array.isArray(form.homeSections) && form.homeSections.length ? form.homeSections : DEFAULT_HOME_SECTIONS;
+  const orderedHomeSections = [...storedHomeSections].sort((a: any, b: any) => a.order - b.order);
+  const updateHomeSection = (id: string, changes: Record<string, unknown>) => {
+    setForm((current: any) => ({
+      ...current,
+      homeSections: (Array.isArray(current.homeSections) && current.homeSections.length ? current.homeSections : DEFAULT_HOME_SECTIONS).map((section: any) =>
+        section.id === id ? { ...section, ...changes } : section,
+      ),
+    }));
+  };
+  const moveHomeSection = (index: number, direction: -1 | 1) => {
+    const next = [...orderedHomeSections];
+    const target = index + direction;
+    if (target < 0 || target >= next.length) return;
+    [next[index], next[target]] = [next[target], next[index]];
+    setForm((current: any) => ({
+      ...current,
+      homeSections: next.map((section: any, order: number) => ({ ...section, order })),
+    }));
+  };
+
   return (
     <div className="p-6 space-y-6 max-w-4xl mx-auto" dir="rtl">
       <div className="flex items-center justify-between">
@@ -201,6 +276,10 @@ export default function AdminSettings() {
           </div>
         </div>
         <div className="flex items-center gap-2">
+          <Button variant="outline" onClick={() => setSettingsHistoryOpen(!settingsHistoryOpen)} className="gap-2">
+            <History className="h-4 w-4" />
+            سجل الاستعادة
+          </Button>
           {saved && (
             <span className="text-emerald-600 text-sm font-bold flex items-center gap-1">
               <CheckCircle2 className="h-4 w-4" />
@@ -220,6 +299,40 @@ export default function AdminSettings() {
         </div>
       ) : (
         <div className="space-y-6">
+          {settingsHistoryOpen && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-sm font-bold">نسخ إعدادات الموقع السابقة</CardTitle>
+                <CardDescription>تستعيد الهوية والأقسام وبيانات التواصل فقط؛ ولا تغيّر المبالغ أو إعدادات الدفع.</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-2">
+                {isLoadingRevisions ? (
+                  <div className="flex justify-center py-5"><Loader2 className="h-5 w-5 animate-spin text-primary" /></div>
+                ) : settingsRevisions.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">لا توجد نسخ سابقة بعد. تُحفظ نسخة عند تعديل الإعدادات.</p>
+                ) : settingsRevisions.map((revision) => (
+                  <div key={revision.id} className="flex items-center justify-between gap-3 rounded-lg border p-3">
+                    <div>
+                      <p className="text-sm font-semibold">نسخة سابقة</p>
+                      <p className="text-xs text-muted-foreground">{new Date(revision.createdAt).toLocaleString("ar-SA")}</p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={restoreMutation.isPending}
+                      onClick={() => {
+                        if (confirm("ستُستعاد الهوية والأقسام وبيانات التواصل فقط. المتابعة؟")) restoreMutation.mutate(revision.id);
+                      }}
+                    >
+                      {restoreMutation.isPending ? <Loader2 className="w-4 h-4 ml-2 animate-spin" /> : <RotateCcw className="w-4 h-4 ml-2" />}
+                      استعادة
+                    </Button>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          )}
           <Card>
             <CardHeader>
               <CardTitle className="text-sm font-bold flex items-center gap-2">
@@ -246,6 +359,44 @@ export default function AdminSettings() {
           <Card>
             <CardHeader>
               <CardTitle className="text-sm font-bold flex items-center gap-2">
+                <Globe className="h-4 w-4 text-primary" />
+                ألوان الهوية وترتيب الرئيسية
+              </CardTitle>
+              <CardDescription>غيّر الألوان، وأخفِ أقسام الصفحة الرئيسية أو أعد ترتيبها.</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-5">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <Field label="اللون الأساسي" fieldKey="brandPrimaryColor" type="color" />
+                <Field label="اللون المساعد" fieldKey="brandAccentColor" type="color" />
+              </div>
+              <div className="space-y-2">
+                {orderedHomeSections.map((section: any, index: number) => {
+                  const title = HOME_SECTIONS.find((entry) => entry.id === section.id)?.label || section.id;
+                  return (
+                    <div key={section.id} className="flex items-center gap-3 rounded-lg border p-3">
+                      <span className="flex-1 text-sm font-semibold">{title}</span>
+                      <Switch checked={section.visible !== false} onCheckedChange={(visible) => updateHomeSection(section.id, { visible })} aria-label={`إظهار ${title}`} />
+                      <Button type="button" size="icon" variant="outline" aria-label={`تحريك ${title} لأعلى`} disabled={index === 0} onClick={() => moveHomeSection(index, -1)}>
+                        <ArrowUp className="w-4 h-4" />
+                      </Button>
+                      <Button type="button" size="icon" variant="outline" aria-label={`تحريك ${title} لأسفل`} disabled={index === orderedHomeSections.length - 1} onClick={() => moveHomeSection(index, 1)}>
+                        <ArrowDown className="w-4 h-4" />
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="flex items-center gap-2 rounded-lg border p-3 text-sm">
+                <span>معاينة الألوان:</span>
+                <span className="rounded-md px-3 py-1 text-white" style={{ backgroundColor: form.brandPrimaryColor }}>أساسي</span>
+                <span className="rounded-md px-3 py-1 text-white" style={{ backgroundColor: form.brandAccentColor }}>مساعد</span>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-sm font-bold flex items-center gap-2">
                 <Percent className="h-4 w-4 text-primary" />
                 الإحصائيات والإعدادات المالية
               </CardTitle>
@@ -254,6 +405,8 @@ export default function AdminSettings() {
               <Field label="عدد المستفيدين" fieldKey="totalBeneficiaries" placeholder="0" type="number" />
               <Field label="عدد المؤسسات الشريكة" fieldKey="totalOrganizations" placeholder="0" type="number" />
               <Field label="نسبة رسوم التشغيل (%)" fieldKey="employee_fees_percentage" placeholder="10" type="number" />
+              <Field label="إجمالي التبرعات السابقة (ريال)" fieldKey="historicalDonationTotal" placeholder="3324" type="number" />
+              <p className="md:col-span-3 text-xs text-muted-foreground">المبلغ التاريخي ٣٬٣٢٤ ريال لا يُسجل كعملية تبرع وهمية؛ ويُضاف إليه ما يُحصّل فعلياً بعد حفظ الإعداد.</p>
             </CardContent>
           </Card>
 
@@ -321,7 +474,12 @@ export default function AdminSettings() {
               <CardTitle className="text-sm font-bold">الشعار والهوية</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
-              <Field label="رابط الشعار (URL)" fieldKey="logoUrl" placeholder="https://example.com/logo.png" icon={Globe} dir="ltr" />
+              <Field label="رابط الشعار" fieldKey="logoUrl" placeholder="https://example.com/logo.png" icon={Globe} dir="ltr" />
+              <input ref={logoInputRef} type="file" accept="image/*" className="hidden" onChange={(event) => uploadLogo(event.target.files?.[0])} />
+              <Button type="button" variant="outline" size="sm" className="gap-2" disabled={uploadingLogo} onClick={() => logoInputRef.current?.click()}>
+                {uploadingLogo ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+                رفع شعار
+              </Button>
               {form.logoUrl && (
                 <div className="flex items-center gap-4 p-4 bg-muted/30 rounded-lg">
                   <img src={form.logoUrl} alt="الشعار" className="h-16 w-16 object-contain rounded-lg bg-white p-1 border" onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }} />

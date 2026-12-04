@@ -7,8 +7,8 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import {
   User, Shield, Heart, Coins, History, CheckCircle2, Clock, XCircle,
-  FileText, Award, Edit2, Save, X, Fingerprint, Loader2, MonitorSmartphone,
-  Trash2, PlusCircle, RefreshCw, Pause, Play, Ban, Star, TrendingUp, Gift,
+  FileText, Award, Edit2, Save, X,
+  RefreshCw, Pause, Play, Ban, Star, TrendingUp, Gift,
   CalendarPlus, CalendarCheck,
 } from "lucide-react";
 import {
@@ -127,64 +127,7 @@ export default function Profile() {
   const [, setLocation] = useLocation();
   const { toast } = useToast();
   const [isEditing, setIsEditing] = useState(false);
-  const [isBiometricPending, setIsBiometricPending] = useState(false);
-  const [deletingCredentialId, setDeletingCredentialId] = useState<string | null>(null);
   const [editData, setEditData] = useState({ name: "", email: "" });
-
-  // ── Biometric helpers ──────────────────────────────────
-  const handleRegisterBiometric = async () => {
-    if (!window.PublicKeyCredential) {
-      toast({ title: "غير مدعوم", description: "متصفحك لا يدعم الدخول بالبصمة", variant: "destructive" });
-      return;
-    }
-    setIsBiometricPending(true);
-    try {
-      const res = await apiRequest("GET", "/api/auth/webauthn/challenge");
-      const { challenge } = await res.json();
-      const challengeBuffer = Uint8Array.from(atob(challenge), c => c.charCodeAt(0));
-      const userIdBuffer = Uint8Array.from(user?.id || "", c => c.charCodeAt(0));
-      const credential = await navigator.credentials.create({
-        publicKey: {
-          challenge: challengeBuffer,
-          rp: { name: "جمعية طويق", id: window.location.hostname },
-          user: { id: userIdBuffer, name: user?.mobile || "user", displayName: user?.name || "User" },
-          pubKeyCredParams: [{ alg: -7, type: "public-key" }, { alg: -257, type: "public-key" }],
-          timeout: 60000,
-          attestation: "none",
-        }
-      }) as any;
-      if (!credential) throw new Error("فشل إنشاء البصمة");
-      const response = credential.response;
-      let publicKey = "";
-      if (response.getPublicKey) {
-        const pkBuffer = new Uint8Array(response.getPublicKey());
-        let binary = "";
-        for (let i = 0; i < pkBuffer.length; i++) binary += String.fromCharCode(pkBuffer[i]);
-        publicKey = btoa(binary);
-      }
-      await apiRequest("POST", "/api/auth/webauthn/register", { credential: { id: credential.id, publicKey } });
-      await queryClient.invalidateQueries({ queryKey: ["/api/auth/me"] });
-      toast({ title: "تم التسجيل", description: "تم تفعيل الدخول بالبصمة بنجاح" });
-    } catch (error: any) {
-      toast({ title: "خطأ", description: error.message || "فشل تسجيل البصمة", variant: "destructive" });
-    } finally {
-      setIsBiometricPending(false);
-    }
-  };
-
-  const handleDeleteCredential = async (credentialId: string) => {
-    setDeletingCredentialId(credentialId);
-    try {
-      const res = await apiRequest("DELETE", `/api/auth/webauthn/credentials/${credentialId}`);
-      if (!res.ok) throw new Error("فشل حذف الجهاز");
-      await queryClient.invalidateQueries({ queryKey: ["/api/auth/me"] });
-      toast({ title: "تم الحذف", description: "تم إزالة الجهاز بنجاح" });
-    } catch (err: any) {
-      toast({ title: "خطأ", description: err.message || "فشل حذف الجهاز", variant: "destructive" });
-    } finally {
-      setDeletingCredentialId(null);
-    }
-  };
 
   // ── Queries ───────────────────────────────────────────
   const { data: donationsRaw } = useQuery<Donation[]>({
@@ -501,7 +444,7 @@ export default function Profile() {
                                     <CalendarPlus className="w-3 h-3" /> أضف للتقويم
                                   </Button>
                                 </DropdownMenuTrigger>
-                                <DropdownMenuContent align="end" className="w-56" dir="rtl">
+                                <DropdownMenuContent align="end" className="w-56" style={{ direction: "rtl" }}>
                                   <DropdownMenuLabel className="text-xs text-muted-foreground">اختر تقويمك</DropdownMenuLabel>
                                   <DropdownMenuSeparator />
                                   <DropdownMenuItem
@@ -679,48 +622,8 @@ export default function Profile() {
                 <CardDescription>تحكم في طرق الدخول وظهور معلوماتك</CardDescription>
               </CardHeader>
               <CardContent className="space-y-6">
-                {/* Biometric */}
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between">
-                    <div className="space-y-1">
-                      <Label className="text-base font-medium flex items-center gap-2">
-                        <Fingerprint className="w-4 h-4 text-primary" />
-                        الدخول بالبصمة
-                      </Label>
-                      <p className="text-sm text-muted-foreground">سجّل بصمة أجهزتك للدخول السريع</p>
-                    </div>
-                    <Button variant="outline" size="sm" className="gap-2 border-primary/30 text-primary hover:bg-primary/5"
-                      onClick={handleRegisterBiometric} disabled={isBiometricPending} data-testid="button-register-biometric">
-                      {isBiometricPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <PlusCircle className="w-4 h-4" />}
-                      إضافة جهاز
-                    </Button>
-                  </div>
-
-                  {(user as any).webauthnCredentials?.length > 0 ? (
-                    <div className="space-y-2">
-                      {(user as any).webauthnCredentials.map((cred: any, idx: number) => (
-                        <div key={cred.id} className="flex items-center justify-between p-3 rounded-xl border bg-muted/30" data-testid={`biometric-device-${idx}`}>
-                          <div className="flex items-center gap-3">
-                            <div className="p-2 rounded-lg bg-primary/10 text-primary">
-                              <MonitorSmartphone className="w-4 h-4" />
-                            </div>
-                            <div>
-                              <p className="text-sm font-medium">جهاز {idx + 1}</p>
-                              <p className="text-xs text-muted-foreground">{cred.createdAt ? new Date(cred.createdAt).toLocaleDateString("ar-SA") : "—"}</p>
-                            </div>
-                          </div>
-                          <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive hover:bg-destructive/10"
-                            onClick={() => handleDeleteCredential(cred.id)} disabled={deletingCredentialId === cred.id} data-testid={`button-delete-device-${idx}`}>
-                            {deletingCredentialId === cred.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-                          </Button>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="text-center py-4 text-sm text-muted-foreground border-2 border-dashed rounded-xl">
-                      لا يوجد أجهزة مسجلة — اضغط "إضافة جهاز" لتفعيل الميزة
-                    </div>
-                  )}
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                  الدخول بالبصمة غير متاح حالياً. استخدم رقم الجوال وكلمة المرور حتى يكتمل التحقق الآمن من الجهاز.
                 </div>
 
                 {/* Public profile toggle */}

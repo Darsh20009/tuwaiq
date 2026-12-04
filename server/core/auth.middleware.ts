@@ -1,9 +1,25 @@
 import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
+import { createHmac, randomBytes } from "crypto";
 import { UnauthorizedError, ForbiddenError } from "./errors";
 
-const JWT_SECRET = process.env.JWT_SECRET || "twaq_jwt_secret_2024_secure";
-const JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || "twaq_refresh_secret_2024_secure";
+function getSigningSecret(name: string, purpose: string): string {
+  const explicitSecret = process.env[name];
+  if (explicitSecret) return explicitSecret;
+
+  const sessionSecret = process.env.SESSION_SECRET;
+  if (sessionSecret) {
+    return createHmac("sha256", sessionSecret).update(`tuwaiq:${purpose}:v1`).digest("hex");
+  }
+
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(`${name} or SESSION_SECRET must be configured`);
+  }
+  return randomBytes(32).toString("hex");
+}
+
+const JWT_SECRET = getSigningSecret("JWT_SECRET", "access-token");
+const JWT_REFRESH_SECRET = getSigningSecret("JWT_REFRESH_SECRET", "refresh-token");
 
 export interface JwtPayload {
   userId: string;

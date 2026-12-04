@@ -10,7 +10,7 @@ import passport from "passport";
 import { Strategy as LocalStrategy } from "passport-local";
 import { Strategy as GoogleStrategy } from "passport-google-oauth20";
 import AppleStrategy from "passport-apple";
-import { scrypt, randomBytes, timingSafeEqual, randomUUID } from "crypto";
+import { scrypt, randomBytes, randomInt, randomUUID } from "crypto";
 import { promisify } from "util";
 import MemoryStore from "memorystore";
 import { ObjectId } from "mongodb";
@@ -28,6 +28,21 @@ function setCache(key: string, data: any, ttlMs = 120_000) {
 }
 function invalidateCache(...keys: string[]) {
   keys.forEach(k => _cache.delete(k));
+}
+
+const SITE_SETTINGS_REVISION_KEYS = [
+  "siteName", "siteNameEn", "phone", "email", "address", "website", "whatsapp",
+  "twitter", "instagram", "facebook", "youtube", "logoUrl",
+  "brandPrimaryColor", "brandAccentColor", "homeSections", "showDonationStats",
+] as const;
+
+function getSiteSettingsSnapshot(settings: Record<string, any> | null | undefined) {
+  if (!settings) return {};
+  return Object.fromEntries(
+    SITE_SETTINGS_REVISION_KEYS
+      .filter((key) => Object.hasOwn(settings, key))
+      .map((key) => [key, settings[key]]),
+  );
 }
 // ────────────────────────────────────────────────────────────────────
 import multer from "multer";
@@ -49,17 +64,20 @@ import {
 import { getPublicBaseUrl } from "./core/publicUrl";
 import { pickPublicSettings } from "./core/publicSettings";
 import { LEGACY_SERVICE_DEFAULTS, serviceInputSchema } from "@shared/service-catalog";
+import { DEFAULT_HOME_SECTIONS, HISTORICAL_DONATION_DEFAULT, siteAppearanceSchema } from "@shared/site-appearance";
+import { LEGACY_CAMPAIGN_DEFAULTS } from "@shared/campaign-catalog";
+import { hashPasswordResetCode, normalizeMobileNumber, timingSafeHexEqual, toPublicUser, verifyStoredPassword } from "./core/authSecurity";
 
 // Simple in-memory rate limiter for sensitive endpoints
 const resetRateLimits = new Map<string, { count: number; resetAt: number }>();
-function checkResetRateLimit(ip: string): boolean {
+function checkResetRateLimit(ip: string, limit = 3): boolean {
   const now = Date.now();
   const entry = resetRateLimits.get(ip);
   if (!entry || now > entry.resetAt) {
     resetRateLimits.set(ip, { count: 1, resetAt: now + 15 * 60 * 1000 }); // 15 min window
     return true;
   }
-  if (entry.count >= 3) return false; // max 3 attempts per 15 min
+  if (entry.count >= limit) return false;
   entry.count++;
   return true;
 }
@@ -86,10 +104,7 @@ async function hashPassword(password: string) {
 }
 
 async function comparePasswords(supplied: string, stored: string) {
-  const [hashed, salt] = stored.split(".");
-  const hashedBuf = Buffer.from(hashed, "hex");
-  const suppliedBuf = (await scryptAsync(supplied, salt, 64)) as Buffer;
-  return timingSafeEqual(hashedBuf, suppliedBuf);
+  return verifyStoredPassword(supplied, stored);
 }
 
 // Middleware to check role
@@ -122,13 +137,10 @@ export async function registerRoutes(
       async (mobile, password, done) => {
         try {
           // Clean mobile number for lookup
-          let cleanMobile = mobile.replace(/\s/g, "");
-          if (cleanMobile.startsWith("+966")) cleanMobile = cleanMobile.slice(4);
-          if (cleanMobile.startsWith("966")) cleanMobile = cleanMobile.slice(3);
-          if (cleanMobile.startsWith("0")) cleanMobile = cleanMobile.slice(1);
+          const cleanMobile = normalizeMobileNumber(mobile);
           
           const user = await storage.getUserByMobile(cleanMobile);
-          if (!user || !user.password || !(await comparePasswords(password, user.password))) {
+          if (!user || !user.password || user.status === "inactive" || user.status === "suspended" || (user as any).isActive === false || !(await comparePasswords(password, user.password))) {
             return done(null, false, { message: "رقم الجوال أو كلمة المرور غير صحيحة" });
           }
           return done(null, user);
@@ -299,32 +311,131 @@ export async function registerRoutes(
     }
   );
 
-  app.post("/api/auth/reset-password", async (req, res) => {
+  const passwordResetCodes = db.collection("password_reset_codes");
+  app.post("/api/auth/request-password-reset", async (req, res) => {
     try {
-      const ip = (req.headers["x-forwarded-for"] as string) || req.socket.remoteAddress || "unknown";
+      const ip = req.ip || req.socket.remoteAddress || "unknown";
       if (!checkResetRateLimit(ip)) {
         return res.status(429).json({ message: "تجاوزت الحد المسموح به من المحاولات. حاول مرة أخرى بعد 15 دقيقة." });
       }
-      const { mobile, newPassword } = req.body;
-      if (!mobile || !newPassword) {
-        return res.status(400).json({ message: "رقم الجوال وكلمة المرور الجديدة مطلوبان" });
+      const emailTransportConfigured = Boolean(
+        process.env.SMTP2GO_API_KEY || (process.env.SMTP_USER && process.env.SMTP_PASS),
+      );
+      if (!emailTransportConfigured || !process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32) {
+        return res.status(503).json({ message: "استعادة كلمة المرور غير متاحة حالياً. يرجى التواصل مع الدعم." });
       }
-      if (newPassword.length < 6) {
-        return res.status(400).json({ message: "كلمة المرور يجب أن تكون 6 أحرف على الأقل" });
+      const mobile = normalizeMobileNumber(req.body?.mobile);
+      if (!/^\d{9}$/.test(mobile)) {
+        return res.status(400).json({ message: "رقم الجوال غير صحيح" });
       }
       const user = await storage.getUserByMobile(mobile);
-      if (!user) {
-        // Return generic message to prevent user enumeration
-        return res.status(200).json({ message: "تم تغيير كلمة المرور بنجاح" });
+      const genericMessage = "إذا كان الرقم مرتبطاً بحساب له بريد إلكتروني، فستصلك رسالة برمز التحقق.";
+      if (!user?.email || !user.id) {
+        return res.status(200).json({ message: genericMessage });
       }
+      await passwordResetCodes.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }).catch(() => {});
+      const userId = new ObjectId(String(user.id));
+      const createdAt = new Date();
+      const recentCode = await passwordResetCodes.findOne({
+        userId,
+        createdAt: { $gt: new Date(createdAt.getTime() - 60 * 1000) },
+      });
+      if (recentCode) {
+        return res.status(200).json({ message: genericMessage });
+      }
+      const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+      const tokenHash = hashPasswordResetCode(mobile, code, process.env.SESSION_SECRET);
+      await passwordResetCodes.deleteMany({ userId, usedAt: { $exists: false } });
+      const resetRequest = await passwordResetCodes.insertOne({
+        userId,
+        mobile,
+        tokenHash,
+        attempts: 0,
+        createdAt,
+        expiresAt: new Date(createdAt.getTime() + 10 * 60 * 1000),
+      });
+      const sent = await sendEmail({
+        to: user.email,
+        subject: "رمز استعادة كلمة المرور",
+        text: `رمز استعادة كلمة المرور هو ${code}. صالح لمدة 10 دقائق ولمرة واحدة. إذا لم تطلبه، تجاهل هذه الرسالة.`,
+      });
+      if (!sent.success) {
+        await passwordResetCodes.deleteOne({ _id: resetRequest.insertedId });
+      }
+      return res.status(200).json({ message: genericMessage });
+    } catch (err) {
+      return res.status(500).json({ message: "تعذر طلب استعادة كلمة المرور" });
+    }
+  });
+
+  app.post("/api/auth/reset-password", async (req, res) => {
+    try {
+      const ip = req.ip || req.socket.remoteAddress || "unknown";
+      if (!checkResetRateLimit(ip, 10)) {
+        return res.status(429).json({ message: "تجاوزت الحد المسموح به من المحاولات. حاول مرة أخرى بعد 15 دقيقة." });
+      }
+      const mobile = normalizeMobileNumber(req.body?.mobile);
+      const code = String(req.body?.code || "");
+      const newPassword = String(req.body?.newPassword || "");
+      if (!/^\d{9}$/.test(mobile) || !/^\d{6}$/.test(code)) {
+        return res.status(400).json({ message: "رمز التحقق أو بيانات الحساب غير صحيحة" });
+      }
+      if (newPassword.length < 12) {
+        return res.status(400).json({ message: "كلمة المرور الجديدة يجب أن تكون 12 حرفاً على الأقل" });
+      }
+      if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32) {
+        return res.status(503).json({ message: "استعادة كلمة المرور غير متاحة حالياً. يرجى التواصل مع الدعم." });
+      }
+
+      const user = await storage.getUserByMobile(mobile);
+      const now = new Date();
+      const userId = user?.id ? new ObjectId(String(user.id)) : null;
+      const resetRequest = userId
+        ? await passwordResetCodes.findOne({
+            userId,
+            expiresAt: { $gt: now },
+            usedAt: { $exists: false },
+            attempts: { $lt: 5 },
+          })
+        : null;
+      if (!userId || !user || !resetRequest) {
+        return res.status(400).json({ message: "رمز التحقق أو بيانات الحساب غير صحيحة" });
+      }
+
+      const suppliedHash = hashPasswordResetCode(mobile, code, process.env.SESSION_SECRET);
+      if (!timingSafeHexEqual(suppliedHash, resetRequest.tokenHash)) {
+        await passwordResetCodes.updateOne(
+          { _id: resetRequest._id, attempts: resetRequest.attempts, usedAt: { $exists: false } },
+          { $inc: { attempts: 1 } },
+        );
+        return res.status(400).json({ message: "رمز التحقق أو بيانات الحساب غير صحيحة" });
+      }
+
+      const claimed = await passwordResetCodes.updateOne(
+        {
+          _id: resetRequest._id,
+          tokenHash: suppliedHash,
+          expiresAt: { $gt: now },
+          attempts: { $lt: 5 },
+          usedAt: { $exists: false },
+        },
+        { $set: { usedAt: now } },
+      );
+      if (claimed.modifiedCount !== 1) {
+        return res.status(400).json({ message: "رمز التحقق أو بيانات الحساب غير صحيحة" });
+      }
+
       const hashedPassword = await hashPassword(newPassword);
       await usersCollection.updateOne(
-        { _id: new ObjectId(String(user.id)) },
-        { $set: { password: hashedPassword, updatedAt: new Date() } }
+        { _id: userId },
+        {
+          $set: { password: hashedPassword, updatedAt: now },
+          $unset: { setupToken: "", setupTokenExpiry: "" },
+        },
       );
       res.json({ message: "تم تغيير كلمة المرور بنجاح" });
     } catch (err) {
-      res.status(500).json({ message: "خطأ في الخادم" });
+      res.status(500).json({ message: "تعذر تغيير كلمة المرور" });
     }
   });
 
@@ -335,7 +446,14 @@ export async function registerRoutes(
       if (!input.mobile || !input.password) {
         return res.status(400).json({ message: "رقم الجوال وكلمة المرور مطلوبة" });
       }
-      const existingMobile = await storage.getUserByMobile(input.mobile as string);
+      if (input.password.length < 12) {
+        return res.status(400).json({ message: "كلمة المرور يجب أن تكون 12 حرفاً على الأقل" });
+      }
+      const cleanMobile = normalizeMobileNumber(input.mobile);
+      if (!/^\d{9}$/.test(cleanMobile)) {
+        return res.status(400).json({ message: "رقم الجوال غير صحيح" });
+      }
+      const existingMobile = await storage.getUserByMobile(cleanMobile);
       if (existingMobile) {
         return res.status(400).json({ message: "رقم الجوال مسجل مسبقاً" });
       }
@@ -346,7 +464,22 @@ export async function registerRoutes(
         }
       }
       const hashedPassword = await hashPassword(input.password as string);
-      const user = await storage.createUser({ ...input, password: hashedPassword });
+      const user = await storage.createUser({
+        name: input.name,
+        mobile: cleanMobile,
+        email: input.email || undefined,
+        password: hashedPassword,
+        role: "user",
+        status: "active",
+        isPublicDonor: false,
+        totalDonations: 0,
+        points: 0,
+        donationCount: 0,
+        level: "bronze",
+        badges: [],
+        verifiedFlag: false,
+        webauthnCredentials: [],
+      });
       
       // Send welcome email
       if (user.email) {
@@ -362,7 +495,7 @@ export async function registerRoutes(
 
       req.login(user, (err) => {
         if (err) return res.status(500).json({ message: "فشل تسجيل الدخول" });
-        res.status(201).json(user);
+        res.status(201).json(toPublicUser(user));
       });
     } catch (err) {
       if (err instanceof z.ZodError) {
@@ -374,7 +507,7 @@ export async function registerRoutes(
   });
 
   app.post(api.auth.login.path, passport.authenticate("local"), (req, res) => {
-    res.json(req.user);
+    res.json(toPublicUser(req.user));
   });
 
   app.post(api.auth.logout.path, (req, res) => {
@@ -386,7 +519,7 @@ export async function registerRoutes(
 
   app.get(api.auth.me.path, (req, res) => {
     if (!req.isAuthenticated()) return res.sendStatus(401);
-    res.json(req.user);
+    res.json(toPublicUser(req.user));
   });
 
   // ==================== USER ROUTES ====================
@@ -402,7 +535,7 @@ export async function registerRoutes(
       );
       
       const updatedUser = await storage.getUser(userId);
-      res.json(updatedUser);
+      res.json(toPublicUser(updatedUser));
     } catch (err) {
       res.status(500).json({ message: "خطأ في تحديث الملف الشخصي" });
     }
@@ -430,7 +563,7 @@ export async function registerRoutes(
         { $set: { mobile: clean, updatedAt: new Date() } }
       );
       const updated = await storage.getUser(userId);
-      res.json(updated);
+      res.json(toPublicUser(updated));
     } catch (err) {
       res.status(500).json({ message: "خطأ في تحديث الجوال" });
     }
@@ -440,7 +573,7 @@ export async function registerRoutes(
     if (!req.isAuthenticated()) return res.sendStatus(401);
     const input = api.users.togglePrivacy.input.parse(req.body);
     const user = await storage.updateUserPrivacy((req.user as any).id, input.isPublicDonor);
-    res.json(user);
+    res.json(toPublicUser(user));
   });
 
   // ==================== DONATION ROUTES ====================
@@ -645,22 +778,16 @@ export async function registerRoutes(
 
 
   // ==================== CAMPAIGNS ROUTES ====================
-  const DEFAULT_CAMPAIGNS = [
-    { id: "water", title: "سقياء ماء", subtitle: "قال رسول الله ﷺ: «أفضل الصدقة سقى الماء»", image: "/images/campaign-water.png", color: "from-cyan-500 to-teal-600", badge: "جارية", badgeColor: "bg-cyan-100 text-cyan-800", isActive: true, sortOrder: 1, tiers: [{ label: "سهم الفرد", amount: "50 ريال" }, { label: "سهم الوالدين", amount: "100 ريال" }, { label: "شهر كامل", amount: "1,500 ريال" }] },
-    { id: "basket", title: "السلة الرمضانية", subtitle: "قال رسول الله ﷺ: «اتقوا النار ولو بشق تمرة»", image: "/images/campaign-basket.png", color: "from-emerald-500 to-green-700", badge: "رمضان", badgeColor: "bg-emerald-100 text-emerald-800", isActive: true, sortOrder: 2, tiers: [{ label: "مبلغ مفتوح", amount: "حسب طاقتك" }, { label: "سهم الفرد", amount: "150 ريال" }, { label: "سهم الوالدين", amount: "300 ريال" }] },
-    { id: "iftar", title: "إفطار الصائمين", subtitle: "قال رسول الله ﷺ: «من فطّر صائماً كان له مثل أجره»", image: "/images/campaign-iftar.png", color: "from-amber-500 to-orange-600", badge: "فرصة", badgeColor: "bg-amber-100 text-amber-800", isActive: true, sortOrder: 3, tiers: [{ label: "وجبة واحدة", amount: "15 ريال" }, { label: "شهر كامل", amount: "450 ريال" }, { label: "الهدف", amount: "60,000 وجبة" }] },
-  ];
-
   app.get("/api/campaigns", async (req, res) => {
     try {
       const cached = getCache("campaigns");
       if (cached) return res.json(cached);
       const campaigns = await db.collection("campaigns").find({ isActive: true }).sort({ sortOrder: 1, createdAt: 1 }).toArray();
-      const data = campaigns.length === 0 ? DEFAULT_CAMPAIGNS : campaigns.map((c: any) => ({ ...c, id: c._id.toString(), _id: undefined }));
+      const data = campaigns.map((c: any) => ({ ...c, id: c._id.toString(), _id: undefined }));
       setCache("campaigns", data, 120_000);
       res.json(data);
     } catch (err) {
-      res.json(DEFAULT_CAMPAIGNS);
+      res.status(500).json({ message: "خطأ في جلب الحملات" });
     }
   });
 
@@ -673,11 +800,44 @@ export async function registerRoutes(
     }
   });
 
+  app.post("/api/admin/campaigns/import-defaults", requireRole("admin", "manager"), async (_req, res) => {
+    try {
+      const campaigns = db.collection("campaigns");
+      let created = 0;
+      let skipped = 0;
+      for (const campaign of LEGACY_CAMPAIGN_DEFAULTS) {
+        const existing = await campaigns.findOne({
+          $or: [{ legacyKey: campaign.legacyKey }, { title: campaign.title }],
+        } as any);
+        if (existing) {
+          skipped++;
+          continue;
+        }
+        await campaigns.insertOne({ ...campaign, createdAt: new Date(), updatedAt: new Date() });
+        created++;
+      }
+      invalidateCache("campaigns");
+      res.json({ success: true, created, skipped });
+    } catch (err) {
+      console.error("Default campaign import failed:", err);
+      res.status(500).json({ message: "تعذر تجهيز الحملات الافتراضية" });
+    }
+  });
+
   app.post("/api/admin/campaigns", requireRole("admin", "manager"), async (req, res) => {
     try {
       const { title, subtitle, image, color, badge, badgeColor, isActive, sortOrder, tiers } = req.body;
+      const goalAmount = Number(req.body.goalAmount ?? 0);
+      const amountOptions = Array.isArray(req.body.amountOptions) ? req.body.amountOptions.map(Number) : [];
       if (!title) return res.status(400).json({ message: "العنوان مطلوب" });
-      const campaign = { title, subtitle: subtitle || "", image: image || "", color: color || "from-primary to-teal-600", badge: badge || "جارية", badgeColor: badgeColor || "bg-primary/10 text-primary", isActive: isActive ?? true, sortOrder: sortOrder ? Number(sortOrder) : 99, tiers: tiers || [], createdAt: new Date() };
+      if (!Number.isFinite(goalAmount) || goalAmount < 0 || goalAmount > 1_000_000_000) {
+        return res.status(400).json({ message: "هدف الحملة يجب أن يكون بين 0 ومليار ريال" });
+      }
+      if (amountOptions.length > 8 || amountOptions.some((amount: number) => !Number.isInteger(amount) || amount < 1 || amount > 1_000_000)) {
+        return res.status(400).json({ message: "مبالغ التبرع يجب أن تكون أعداداً صحيحة بين 1 ومليون ريال، وبحد أقصى 8 مبالغ" });
+      }
+      const active = isActive ?? true;
+      const campaign = { title, subtitle: subtitle || "", image: image || "", color: color || "from-primary to-teal-600", badge: badge || "جارية", badgeColor: badgeColor || "bg-primary/10 text-primary", isActive: active, status: active ? "active" : "paused", goalAmount, currentAmount: 0, amountOptions, sortOrder: sortOrder ? Number(sortOrder) : 99, tiers: tiers || [], createdAt: new Date() };
       const result = await db.collection("campaigns").insertOne(campaign);
       res.json({ ...campaign, id: result.insertedId.toString() });
     } catch (err) {
@@ -689,7 +849,15 @@ export async function registerRoutes(
     try {
       const rawId = String(req.params.id);
       const { title, subtitle, image, color, badge, badgeColor, isActive, sortOrder, tiers } = req.body;
-      const updateDoc = { $set: { title, subtitle, image, color, badge, badgeColor, isActive, sortOrder: Number(sortOrder) || 99, tiers, updatedAt: new Date() } };
+      const goalAmount = Number(req.body.goalAmount ?? 0);
+      const amountOptions = Array.isArray(req.body.amountOptions) ? req.body.amountOptions.map(Number) : [];
+      if (!Number.isFinite(goalAmount) || goalAmount < 0 || goalAmount > 1_000_000_000) {
+        return res.status(400).json({ message: "هدف الحملة يجب أن يكون بين 0 ومليار ريال" });
+      }
+      if (amountOptions.length > 8 || amountOptions.some((amount: number) => !Number.isInteger(amount) || amount < 1 || amount > 1_000_000)) {
+        return res.status(400).json({ message: "مبالغ التبرع يجب أن تكون أعداداً صحيحة بين 1 ومليون ريال، وبحد أقصى 8 مبالغ" });
+      }
+      const updateDoc = { $set: { title, subtitle, image, color, badge, badgeColor, isActive, status: isActive === false ? "paused" : "active", goalAmount, amountOptions, sortOrder: Number(sortOrder) || 99, tiers, updatedAt: new Date() } };
       let updated = false;
       try {
         const r = await db.collection("campaigns").updateOne({ _id: new ObjectId(rawId) }, updateDoc);
@@ -709,7 +877,7 @@ export async function registerRoutes(
     try {
       const rawId = String(req.params.id);
       const { isActive } = req.body;
-      const updateDoc = { $set: { isActive, updatedAt: new Date() } };
+      const updateDoc = { $set: { isActive, status: isActive ? "active" : "paused", updatedAt: new Date() } };
       let updated = false;
       try {
         const r = await db.collection("campaigns").updateOne({ _id: new ObjectId(rawId) }, updateDoc);
@@ -728,27 +896,29 @@ export async function registerRoutes(
   app.delete("/api/admin/campaigns/:id", requireRole("admin", "manager"), async (req, res) => {
     try {
       const rawId = String(req.params.id);
-      let deleted = false;
-
-      // Try ObjectId first (standard MongoDB _id)
-      try {
-        const result = await db.collection("campaigns").deleteOne({ _id: new ObjectId(rawId) });
-        if (result.deletedCount > 0) deleted = true;
-      } catch (_) { /* not a valid ObjectId, fall through */ }
-
-      // Fallback: old campaigns may have been stored with a plain string _id
-      if (!deleted) {
-        const result = await db.collection("campaigns").deleteOne({ _id: rawId as any });
-        if (result.deletedCount > 0) deleted = true;
+      let filter: Record<string, any> = { _id: rawId };
+      if (ObjectId.isValid(rawId)) {
+        const objectIdFilter = { _id: new ObjectId(rawId) };
+        if (await db.collection("campaigns").findOne(objectIdFilter)) filter = objectIdFilter;
       }
-
-      if (!deleted) {
-        return res.status(404).json({ message: "الحملة غير موجودة" });
+      const campaign = await db.collection("campaigns").findOne(filter);
+      if (!campaign) return res.status(404).json({ message: "الحملة غير موجودة" });
+      const linkedDonations = await donationsCollection.countDocuments({ campaignId: campaign._id });
+      if (linkedDonations > 0) {
+        await db.collection("campaigns").updateOne(filter, {
+          $set: { isActive: false, status: "paused", updatedAt: new Date() },
+        });
+        invalidateCache("campaigns");
+        return res.json({
+          success: true,
+          archived: true,
+          linkedDonations,
+          message: `أُرشفت الحملة لحفظ سجل ${linkedDonations} تبرعاً مرتبطاً بها`,
+        });
       }
-
-      // Clear campaigns cache
+      await db.collection("campaigns").deleteOne(filter);
       invalidateCache("campaigns");
-      res.json({ success: true });
+      res.json({ success: true, archived: false, linkedDonations: 0, message: "تم حذف الحملة" });
     } catch (err) {
       console.error("Error deleting campaign:", err);
       res.status(500).json({ message: "خطأ في حذف الحملة" });
@@ -1325,7 +1495,7 @@ export async function registerRoutes(
     try {
       const { ObjectId } = await import("mongodb");
       await db.collection("news").updateOne(
-        { _id: new ObjectId(req.params.id) },
+        { _id: new ObjectId(String(req.params.id)) },
         { $set: { ...req.body, updatedAt: new Date() } }
       );
       invalidateCache("news_public");
@@ -1342,7 +1512,7 @@ export async function registerRoutes(
       const { ObjectId } = await import("mongodb");
       const { isPublished } = req.body;
       await db.collection("news").updateOne(
-        { _id: new ObjectId(req.params.id) },
+        { _id: new ObjectId(String(req.params.id)) },
         { $set: { isPublished: !!isPublished, updatedAt: new Date() } }
       );
       invalidateCache("news_public");
@@ -1357,7 +1527,7 @@ export async function registerRoutes(
   app.delete("/api/news/:id", requireRole("admin", "manager", "editor"), async (req, res) => {
     try {
       const { ObjectId } = await import("mongodb");
-      await db.collection("news").deleteOne({ _id: new ObjectId(req.params.id) });
+      await db.collection("news").deleteOne({ _id: new ObjectId(String(req.params.id)) });
       invalidateCache("news_public");
       invalidateCache("news_all");
       res.json({ success: true });
@@ -1594,10 +1764,18 @@ export async function registerRoutes(
     }
   });
 
-  app.patch("/api/job-applications/:id/status", requireRole("admin", "manager", "employee"), async (req, res) => {
+  app.patch("/api/job-applications/:id/status", requireRole("admin", "manager"), async (req, res) => {
     try {
       const { status, notes, role } = req.body;
       const applicationId = String(req.params.id);
+      const requestedRole = role || "employee";
+      const allowedRoles = ["employee", "delivery", "programmer", "accountant", "sales", "manager", "admin"];
+      if (status === "approved" && !allowedRoles.includes(requestedRole)) {
+        return res.status(400).json({ message: "الدور الوظيفي غير صالح" });
+      }
+      if (status === "approved" && ["manager", "admin"].includes(requestedRole) && (req.user as any)?.role !== "admin") {
+        return res.status(403).json({ message: "يقتصر تعيين المديرين على مدير النظام" });
+      }
       await storage.updateJobApplicationStatus(applicationId, status, notes);
 
       // When approved: create employee account and send setup email
@@ -1614,7 +1792,7 @@ export async function registerRoutes(
             const setupToken = randomBytes(32).toString("hex");
             const setupTokenExpiry = new Date(Date.now() + 48 * 60 * 60 * 1000); // 48 hours
             const tempPassword = await hashPassword(randomBytes(12).toString("hex"));
-            const empRole = role || "employee";
+            const empRole = requestedRole;
             // Normalize phone: strip +966/0 prefix and spaces for consistent login
             const rawPhone = String(app.phone || "").replace(/\s/g, "").replace(/^\+?966/, "").replace(/^0/, "");
             await usersCollection.insertOne({
@@ -1720,7 +1898,7 @@ export async function registerRoutes(
   app.get("/api/employees", requireRole("admin"), async (req, res) => {
     try {
       const employees = await usersCollection.find({ role: { $ne: "user" } }).toArray();
-      res.json(employees.map((e: any) => ({ ...e, id: e._id.toString(), password: undefined })));
+      res.json(employees.map((employee: any) => toPublicUser(employee)));
     } catch (err) {
       res.status(500).json({ message: "خطأ في جلب الموظفين" });
     }
@@ -1729,6 +1907,9 @@ export async function registerRoutes(
   app.post("/api/employees", requireRole("admin"), async (req, res) => {
     try {
       const { name, mobile, password, role, department } = req.body;
+      if (typeof password !== "string" || password.length < 12) {
+        return res.status(400).json({ message: "كلمة المرور يجب أن تكون 12 حرفاً على الأقل" });
+      }
       const existing = await storage.getUserByMobile(mobile);
       if (existing) {
         return res.status(400).json({ message: "رقم الجوال مسجل مسبقاً" });
@@ -1941,7 +2122,7 @@ export async function registerRoutes(
   const serviceDTO = (service: any, currentAmount?: number) => ({
     ...service,
     id: service._id?.toString?.() || String(service.id || ""),
-    status: service.status || (service.isActive === false ? "hidden" : "published"),
+    status: service.status || (service.isActive === true ? "published" : "hidden"),
     shortDescription: service.shortDescription || service.description || "",
     imageUrl: service.imageUrl || service.image || "",
     amounts: Array.isArray(service.amounts) && service.amounts.length ? service.amounts : [15, 50, 100, 200, 500],
@@ -2081,8 +2262,8 @@ export async function registerRoutes(
 
   app.put("/api/admin/services/:id", requireRole("admin", "manager", "editor"), async (req, res) => {
     try {
-      if (!ObjectId.isValid(req.params.id)) return res.status(400).json({ message: "معرّف الخدمة غير صالح" });
-      const id = new ObjectId(req.params.id);
+      if (!ObjectId.isValid(String(req.params.id))) return res.status(400).json({ message: "معرّف الخدمة غير صالح" });
+      const id = new ObjectId(String(req.params.id));
       const existing = await servicesCollection.findOne({ _id: id });
       if (!existing) return res.status(404).json({ message: "الخدمة غير موجودة" });
       const data = parseServiceBody(req.body);
@@ -2110,8 +2291,8 @@ export async function registerRoutes(
 
   app.get("/api/admin/services/:id/revisions", requireRole("admin", "manager", "editor"), async (req, res) => {
     try {
-      if (!ObjectId.isValid(req.params.id)) return res.status(400).json({ message: "معرّف الخدمة غير صالح" });
-      const revisions = await serviceRevisions.find({ serviceId: new ObjectId(req.params.id) })
+      if (!ObjectId.isValid(String(req.params.id))) return res.status(400).json({ message: "معرّف الخدمة غير صالح" });
+      const revisions = await serviceRevisions.find({ serviceId: new ObjectId(String(req.params.id)) })
         .sort({ createdAt: -1 }).limit(25).toArray();
       res.json(revisions.map((revision: any) => ({
         id: revision._id.toString(),
@@ -2126,13 +2307,13 @@ export async function registerRoutes(
 
   app.post("/api/admin/services/:id/restore/:revisionId", requireRole("admin", "manager"), async (req, res) => {
     try {
-      if (!ObjectId.isValid(req.params.id) || !ObjectId.isValid(req.params.revisionId)) {
+      if (!ObjectId.isValid(String(req.params.id)) || !ObjectId.isValid(String(req.params.revisionId))) {
         return res.status(400).json({ message: "معرّف السجل غير صالح" });
       }
-      const id = new ObjectId(req.params.id);
+      const id = new ObjectId(String(req.params.id));
       const current = await servicesCollection.findOne({ _id: id });
       const revision = await serviceRevisions.findOne({
-        _id: new ObjectId(req.params.revisionId),
+        _id: new ObjectId(String(req.params.revisionId)),
         serviceId: id,
       });
       if (!current || !revision?.snapshot) return res.status(404).json({ message: "السجل غير موجود" });
@@ -2149,8 +2330,8 @@ export async function registerRoutes(
 
   app.delete("/api/admin/services/:id", requireRole("admin", "manager"), async (req, res) => {
     try {
-      if (!ObjectId.isValid(req.params.id)) return res.status(400).json({ message: "معرّف الخدمة غير صالح" });
-      const id = new ObjectId(req.params.id);
+      if (!ObjectId.isValid(String(req.params.id))) return res.status(400).json({ message: "معرّف الخدمة غير صالح" });
+      const id = new ObjectId(String(req.params.id));
       const service = await servicesCollection.findOne({ _id: id });
       if (!service) return res.status(404).json({ message: "الخدمة غير موجودة" });
       const refs = [service.slug, service.key, ...(Array.isArray(service.aliases) ? service.aliases : [])].filter(Boolean);
@@ -2426,7 +2607,7 @@ export async function registerRoutes(
   }
 
   // Upload endpoint: saves to MongoDB for persistence across restarts
-  app.post("/api/upload", memoryUpload.single("file"), async (req, res) => {
+  app.post("/api/upload", requireRole("admin", "manager", "editor"), memoryUpload.single("file"), async (req, res) => {
     try {
       if (!req.file) {
         return res.status(400).json({ message: "لم يتم اختيار ملف" });
@@ -2467,7 +2648,7 @@ export async function registerRoutes(
   app.get("/api/admin/users", requireRole("admin"), async (req, res) => {
     try {
       const users = await usersCollection.find({}).toArray();
-      res.json(users.map((u: any) => ({ ...u, id: u._id.toString(), password: undefined })));
+      res.json(users.map((user: any) => toPublicUser(user)));
     } catch (err) {
       res.status(500).json({ message: "خطأ في جلب المستخدمين" });
     }
@@ -2590,6 +2771,40 @@ export async function registerRoutes(
     }
   });
 
+  app.get("/api/public/stats", async (_req, res) => {
+    try {
+      const cached = getCache("public-stats");
+      if (cached) return res.json(cached);
+      const [totals, settings] = await Promise.all([
+        donationsCollection.aggregate([
+          { $match: { status: { $in: ["success", "confirmed"] }, isDeleted: { $ne: true } } },
+          { $group: { _id: null, total: { $sum: { $convert: { input: "$amount", to: "double", onError: 0, onNull: 0 } } } } },
+        ]).toArray(),
+        db.collection("settings").findOne({}, { projection: { historicalDonationTotal: 1, historicalDonationBaselineAt: 1 } }),
+      ]);
+      const baseline = Number.isFinite(Number(settings?.historicalDonationTotal))
+        ? Number(settings?.historicalDonationTotal)
+        : HISTORICAL_DONATION_DEFAULT;
+      const baselineAt = settings?.historicalDonationBaselineAt ? new Date(settings.historicalDonationBaselineAt) : null;
+      let amount: number;
+      if (baselineAt && Number.isFinite(baselineAt.getTime())) {
+        const recent = await donationsCollection.aggregate([
+          { $match: { status: { $in: ["success", "confirmed"] }, isDeleted: { $ne: true }, createdAt: { $gte: baselineAt } } },
+          { $group: { _id: null, total: { $sum: { $convert: { input: "$amount", to: "double", onError: 0, onNull: 0 } } } } },
+        ]).toArray();
+        amount = baseline + (Number(recent[0]?.total) || 0);
+      } else {
+        amount = Math.max(baseline, Number(totals[0]?.total) || 0);
+      }
+      const data = { totalDonations: amount };
+      setCache("public-stats", data, 60_000);
+      res.json(data);
+    } catch (err) {
+      console.error("Public stats error:", err);
+      res.status(500).json({ message: "تعذر تحميل الإحصائيات" });
+    }
+  });
+
   app.get("/api/admin/settings", requireRole("admin"), async (_req, res) => {
     try {
       const settings = await db.collection("settings").findOne({});
@@ -2602,10 +2817,36 @@ export async function registerRoutes(
   app.put("/api/admin/settings", requireRole("admin"), async (req, res) => {
     try {
       invalidateCache("settings");
+      invalidateCache("public-stats");
       const { _id, id, ...body } = req.body;
+      const appearanceInput = Object.fromEntries(
+        ["brandPrimaryColor", "brandAccentColor", "historicalDonationTotal", "homeSections"]
+          .filter((key) => Object.hasOwn(body, key))
+          .map((key) => [key, body[key]]),
+      );
+      const appearance = siteAppearanceSchema.safeParse(appearanceInput);
+      if (!appearance.success) {
+        return res.status(400).json({ message: appearance.error.issues[0]?.message || "إعدادات الهوية أو أقسام الصفحة غير صالحة" });
+      }
+      if (!Array.isArray(body.homeSections) || body.homeSections.length === 0) body.homeSections = DEFAULT_HOME_SECTIONS;
+      const previousSettings = await db.collection("settings").findOne({});
+      const oldSnapshot = getSiteSettingsSnapshot(previousSettings as Record<string, any> | null);
+      const nextSnapshot = getSiteSettingsSnapshot({ ...previousSettings, ...body, ...appearance.data });
+      if (Object.keys(oldSnapshot).length && JSON.stringify(oldSnapshot) !== JSON.stringify(nextSnapshot)) {
+        await db.collection("site_settings_revisions").insertOne({
+          snapshot: oldSnapshot,
+          createdAt: new Date(),
+          reason: "settings-updated",
+        });
+      }
+      const donationTotalChanged = Object.hasOwn(body, "historicalDonationTotal")
+        && Number(appearance.data.historicalDonationTotal) !== Number(previousSettings?.historicalDonationTotal ?? HISTORICAL_DONATION_DEFAULT);
+      const historicalDonationBaselineAt = donationTotalChanged || !previousSettings?.historicalDonationBaselineAt
+        ? new Date()
+        : previousSettings.historicalDonationBaselineAt;
       await db.collection("settings").updateOne(
         {},
-        { $set: { ...body, updatedAt: new Date() } },
+        { $set: { ...body, ...appearance.data, historicalDonationBaselineAt, updatedAt: new Date() } },
         { upsert: true }
       );
       res.json({ success: true });
@@ -2618,16 +2859,106 @@ export async function registerRoutes(
   app.put("/api/settings", requireRole("admin"), async (req, res) => {
     try {
       invalidateCache("settings");
+      invalidateCache("public-stats");
       const { _id, id, ...body } = req.body;
+      const appearanceInput = Object.fromEntries(
+        ["brandPrimaryColor", "brandAccentColor", "historicalDonationTotal", "homeSections"]
+          .filter((key) => Object.hasOwn(body, key))
+          .map((key) => [key, body[key]]),
+      );
+      const appearance = siteAppearanceSchema.safeParse(appearanceInput);
+      if (!appearance.success) {
+        return res.status(400).json({ message: appearance.error.issues[0]?.message || "إعدادات الهوية أو أقسام الصفحة غير صالحة" });
+      }
+      if (!Array.isArray(body.homeSections) || body.homeSections.length === 0) body.homeSections = DEFAULT_HOME_SECTIONS;
+      const previousSettings = await db.collection("settings").findOne({});
+      const oldSnapshot = getSiteSettingsSnapshot(previousSettings as Record<string, any> | null);
+      const nextSnapshot = getSiteSettingsSnapshot({ ...previousSettings, ...body, ...appearance.data });
+      if (Object.keys(oldSnapshot).length && JSON.stringify(oldSnapshot) !== JSON.stringify(nextSnapshot)) {
+        await db.collection("site_settings_revisions").insertOne({
+          snapshot: oldSnapshot,
+          createdAt: new Date(),
+          reason: "settings-updated",
+        });
+      }
+      const donationTotalChanged = Object.hasOwn(body, "historicalDonationTotal")
+        && Number(appearance.data.historicalDonationTotal) !== Number(previousSettings?.historicalDonationTotal ?? HISTORICAL_DONATION_DEFAULT);
+      const historicalDonationBaselineAt = donationTotalChanged || !previousSettings?.historicalDonationBaselineAt
+        ? new Date()
+        : previousSettings.historicalDonationBaselineAt;
       await db.collection("settings").updateOne(
         {},
-        { $set: { ...body, updatedAt: new Date() } },
+        { $set: { ...body, ...appearance.data, historicalDonationBaselineAt, updatedAt: new Date() } },
         { upsert: true }
       );
       res.json({ success: true });
     } catch (err: any) {
       console.error("Settings save error:", err?.message || err);
       res.status(500).json({ message: "خطأ في حفظ الإعدادات" });
+    }
+  });
+
+  app.get("/api/admin/settings/revisions", requireRole("admin"), async (_req, res) => {
+    try {
+      const revisions = await db.collection("site_settings_revisions")
+        .find({}, { projection: { snapshot: 1, createdAt: 1 } })
+        .sort({ createdAt: -1 })
+        .limit(20)
+        .toArray();
+      res.json(revisions.map((revision: any) => ({
+        id: revision._id.toString(),
+        createdAt: revision.createdAt,
+        changedKeys: Object.keys(revision.snapshot || {}),
+      })));
+    } catch {
+      res.status(500).json({ message: "تعذر تحميل سجل الإعدادات" });
+    }
+  });
+
+  app.post("/api/admin/settings/revisions/:id/restore", requireRole("admin"), async (req, res) => {
+    try {
+      const revisionId = String(req.params.id);
+      if (!ObjectId.isValid(revisionId)) return res.status(400).json({ message: "معرّف النسخة غير صالح" });
+      const revisions = db.collection("site_settings_revisions");
+      const revision = await revisions.findOne({ _id: new ObjectId(revisionId) });
+      if (!revision?.snapshot) return res.status(404).json({ message: "النسخة غير موجودة" });
+      const snapshot = getSiteSettingsSnapshot(revision.snapshot as Record<string, any>);
+      const appearanceInput = Object.fromEntries(
+        ["brandPrimaryColor", "brandAccentColor", "homeSections"]
+          .filter((key) => Object.hasOwn(snapshot, key))
+          .map((key) => [key, snapshot[key]]),
+      );
+      const appearance = siteAppearanceSchema.safeParse(appearanceInput);
+      if (!appearance.success) {
+        return res.status(400).json({ message: "محتوى النسخة السابقة غير صالح للاستعادة" });
+      }
+      const current = await db.collection("settings").findOne({});
+      const currentSnapshot = getSiteSettingsSnapshot(current as Record<string, any> | null);
+      if (Object.keys(currentSnapshot).length) {
+        await revisions.insertOne({
+          snapshot: currentSnapshot,
+          createdAt: new Date(),
+          reason: "settings-restored",
+        });
+      }
+      const unsetFields = Object.fromEntries(
+        SITE_SETTINGS_REVISION_KEYS
+          .filter((key) => !Object.hasOwn(snapshot, key))
+          .map((key) => [key, ""]),
+      );
+      await db.collection("settings").updateOne(
+        {},
+        {
+          $set: { ...snapshot, ...appearance.data, updatedAt: new Date() },
+          ...(Object.keys(unsetFields).length ? { $unset: unsetFields } : {}),
+        },
+        { upsert: true },
+      );
+      invalidateCache("settings", "public-stats");
+      res.json({ success: true, restoredKeys: Object.keys(snapshot) });
+    } catch (err) {
+      console.error("Settings restore failed:", err);
+      res.status(500).json({ message: "تعذر استعادة إعدادات الموقع" });
     }
   });
 
@@ -2938,6 +3269,9 @@ export async function registerRoutes(
     try {
       const { token, password } = req.body;
       if (!token || !password) return res.status(400).json({ message: "البيانات ناقصة" });
+      if (typeof password !== "string" || password.length < 12) {
+        return res.status(400).json({ message: "كلمة المرور يجب أن تكون 12 حرفاً على الأقل" });
+      }
       const user = await usersCollection.findOne({ setupToken: token });
       if (!user) return res.status(404).json({ message: "الرابط غير صالح أو منتهي الصلاحية" });
       if (user.setupTokenExpiry && new Date(user.setupTokenExpiry) < new Date()) {
@@ -2996,7 +3330,9 @@ export async function registerRoutes(
   app.post("/api/admin/users/:id/reset-password", requireRole("admin"), async (req, res) => {
     try {
       const { password } = req.body;
-      if (!password || password.length < 6) return res.status(400).json({ message: "كلمة المرور يجب أن تكون 6 أحرف على الأقل" });
+      if (typeof password !== "string" || password.length < 12) {
+        return res.status(400).json({ message: "كلمة المرور يجب أن تكون 12 حرفاً على الأقل" });
+      }
       const hashedPassword = await hashPassword(password);
       await usersCollection.updateOne(
         { _id: new ObjectId(String(req.params.id)) },
@@ -3058,9 +3394,8 @@ export async function registerRoutes(
       const me = (req.user as any).id;
       const employees = await usersCollection.find(
         { _id: { $ne: new ObjectId(String(me)) }, role: { $nin: ["user"] } },
-        { projection: { password: 0, setupToken: 0 } }
       ).toArray();
-      res.json(employees.map((e: any) => ({ ...e, id: e._id.toString() })));
+      res.json(employees.map((employee: any) => toPublicUser(employee)));
     } catch (err) {
       res.status(500).json({ message: "خطأ في جلب جهات الاتصال" });
     }

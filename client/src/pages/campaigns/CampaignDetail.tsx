@@ -95,8 +95,8 @@ export default function CampaignDetail() {
   }
 
   const currentAmount = campaign?.currentAmount || 0;
-  const goalAmount = campaign?.goalAmount || 1;
-  const progress = Math.min(100, (currentAmount / goalAmount) * 100);
+  const goalAmount = Number(campaign?.goalAmount) || 0;
+  const progress = goalAmount > 0 ? Math.min(100, (currentAmount / goalAmount) * 100) : 0;
 
   const isExpired = campaign.endDate ? countdown.expired : false;
   const daysLeft = campaign.endDate ? (countdown.expired ? 0 : countdown.days) : null;
@@ -175,7 +175,7 @@ export default function CampaignDetail() {
                   </div>
                   <div>
                     <p className="text-sm text-muted-foreground">الهدف المالي</p>
-                    <p className="text-xl font-bold">{campaign.goalAmount.toLocaleString()} ريال</p>
+                    <p className="text-xl font-bold">{goalAmount > 0 ? `${goalAmount.toLocaleString()} ريال` : "غير محدد"}</p>
                   </div>
                 </CardContent>
               </Card>
@@ -293,32 +293,37 @@ export default function CampaignDetail() {
                     <div>
                       <p className="text-sm text-muted-foreground mb-1">المبلغ المجموع</p>
                       <p className="text-3xl font-bold text-primary">
-                        {campaign.currentAmount.toLocaleString()} ريال
+                        {currentAmount.toLocaleString()} ريال
                       </p>
                     </div>
-                    <div className="text-left">
-                      <p className="text-sm text-muted-foreground mb-1">النسبة</p>
-                      <p className="text-xl font-bold text-primary">{Math.round(progress)}%</p>
-                    </div>
+                    {goalAmount > 0 && (
+                      <div className="text-left">
+                        <p className="text-sm text-muted-foreground mb-1">النسبة</p>
+                        <p className="text-xl font-bold text-primary">{Math.round(progress)}%</p>
+                      </div>
+                    )}
                   </div>
 
                   {/* Enhanced progress bar */}
-                  <div className="space-y-1.5">
-                    <div className="h-4 w-full bg-muted rounded-full overflow-hidden">
-                      <div
-                        className={`h-full rounded-full transition-all duration-700 ${progressColor}`}
-                        style={{ width: `${Math.min(progress, 100)}%` }}
-                      />
-                    </div>
-                    <div className="flex justify-between text-xs text-muted-foreground">
-                      <span>0</span>
-                      <span className="font-bold">{campaign.goalAmount.toLocaleString()} ريال</span>
-                    </div>
-                  </div>
-
-                  <p className="text-sm text-muted-foreground text-center">
-                    تمت المساهمة بـ {campaign.currentAmount.toLocaleString()} من أصل {campaign.goalAmount.toLocaleString()} ريال
-                  </p>
+                  {goalAmount > 0 && (
+                    <>
+                      <div className="space-y-1.5">
+                        <div className="h-4 w-full bg-muted rounded-full overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all duration-700 ${progressColor}`}
+                            style={{ width: `${Math.min(progress, 100)}%` }}
+                          />
+                        </div>
+                        <div className="flex justify-between text-xs text-muted-foreground">
+                          <span>0</span>
+                          <span className="font-bold">{goalAmount.toLocaleString()} ريال</span>
+                        </div>
+                      </div>
+                      <p className="text-sm text-muted-foreground text-center">
+                        تمت المساهمة بـ {currentAmount.toLocaleString()} من أصل {goalAmount.toLocaleString()} ريال
+                      </p>
+                    </>
+                  )}
 
                   {/* Time remaining banner */}
                   {daysLeft !== null && !isExpired && daysLeft <= 30 && (
@@ -337,11 +342,11 @@ export default function CampaignDetail() {
                 </div>
 
                 {/* Quick amount buttons */}
-                {!isExpired && (
+                {!isExpired && Array.isArray(campaign.amountOptions) && campaign.amountOptions.length > 0 && (
                   <div className="space-y-2">
                     <p className="text-xs font-bold text-muted-foreground text-center">اختر مبلغاً سريعاً</p>
-                    <div className="grid grid-cols-4 gap-2">
-                      {[100, 250, 500, 1000].map(amt => (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {campaign.amountOptions.map((amt: number) => (
                         <button
                           key={amt}
                           className="py-2 rounded-lg text-sm font-bold border-2 border-primary/20 bg-primary/5 text-primary hover:bg-primary hover:text-white transition-all"

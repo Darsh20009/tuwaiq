@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document } from "mongoose";
+import { toPublicUser } from "../core/authSecurity";
 
 export interface IUser extends Document {
   name: string;
@@ -58,6 +59,10 @@ const UserSchema = new Schema<IUser>(
   },
   { timestamps: true }
 );
+
+UserSchema.set("toJSON", {
+  transform: (_document, returnedObject) => toPublicUser(returnedObject),
+});
 
 UserSchema.index({ email: 1 }, { sparse: true });
 UserSchema.index({ mobile: 1 }, { sparse: true });

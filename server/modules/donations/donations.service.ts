@@ -99,6 +99,9 @@ export async function validateDonationTarget(data: {
   serviceId?: string;
   campaignId?: string;
 }): Promise<any | null> {
+  const amount = Number(data.amount);
+  if (!Number.isFinite(amount) || amount < 1) throw new ValidationError("الحد الأدنى للتبرع ريال واحد");
+  if (amount > 1_000_000) throw new ValidationError("المبلغ لا يتجاوز مليون ريال");
   let linkedService: any = null;
   const serviceCollection = db.collection("services");
   const serviceStatusFilter = {
@@ -129,12 +132,15 @@ export async function validateDonationTarget(data: {
     if (amount < minAmount || amount > maxAmount) {
       throw new ValidationError(`مبلغ التبرع يجب أن يكون بين ${minAmount} و${maxAmount} ريال`);
     }
-  } else if (data.campaignId && mongoose.Types.ObjectId.isValid(data.campaignId)) {
-    const campaign = await CampaignModel.findById(data.campaignId);
-    if (!campaign || campaign.status !== "active") {
+  }
+  if (data.campaignId) {
+    const campaign = mongoose.Types.ObjectId.isValid(data.campaignId)
+      ? await CampaignModel.findById(data.campaignId)
+      : await db.collection("campaigns").findOne({ _id: data.campaignId } as any);
+    if (!campaign || (campaign.status !== "active" && campaign.isActive !== true)) {
       throw new ValidationError("هذه الحملة غير متاحة للتبرع حالياً");
     }
-  } else if (data.type && data.type !== "general") {
+  } else if (!linkedService && data.type && data.type !== "general") {
     throw new ValidationError("هذه الخدمة غير متاحة للتبرع حالياً");
   }
   return linkedService;

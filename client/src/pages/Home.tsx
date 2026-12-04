@@ -26,6 +26,7 @@ import { useSEO } from "@/hooks/use-seo";
 import { useAuth } from "@/hooks/use-auth";
 import { SiApple } from "react-icons/si";
 import { getServiceIcon, getServiceTheme, type ManagedService } from "@/lib/serviceCatalog";
+import { DEFAULT_HOME_SECTIONS, HISTORICAL_DONATION_DEFAULT } from "@shared/site-appearance";
 
 type Slide = {
   mediaType: "image" | "video";
@@ -454,7 +455,7 @@ function ServicesSection() {
 
 function StatsSection() {
   const { data: liveStats } = useQuery<any>({
-    queryKey: ["/api/admin/stats"],
+    queryKey: ["/api/public/stats"],
     retry: false,
     staleTime: 5 * 60 * 1000,
   });
@@ -483,7 +484,7 @@ function StatsSection() {
     },
     {
       label: "إجمالي التبرعات (ر.س)",
-      value: liveStats?.totalDonations ? `${Number(liveStats.totalDonations).toLocaleString("ar-SA")}` : "+50,000",
+      value: `${Number(liveStats?.totalDonations ?? HISTORICAL_DONATION_DEFAULT).toLocaleString("ar-SA")}`,
       icon: Handshake,
     },
   ];
@@ -975,29 +976,50 @@ function CTASection() {
 }
 
 export default function Home() {
+  const { data: siteSettings = {} } = useQuery<any>({
+    queryKey: ["/api/settings"],
+    queryFn: async () => {
+      const response = await fetch("/api/settings");
+      return response.ok ? response.json() : {};
+    },
+    staleTime: 60_000,
+  });
   useSEO({
-    title: "جمعية طويق للخدمات الإنسانية",
+    title: siteSettings.siteName || "جمعية طويق للخدمات الإنسانية",
     description: "بصمتكم تصنع الفرق — جمعية طويق للخدمات الإنسانية وجهتكم للعطاء والتكافل الاجتماعي. تبرع وساهم في سقيا الماء وإطعام الجائع وإفطار الصائم والحالات الخاصة.",
     image: "/images/og-banner1.png",
   });
+
+  const sections = [
+    { id: "hero", element: <HeroSection /> },
+    { id: "quickDonate", element: <QuickDonateStrip /> },
+    { id: "registerPrompt", element: <RegisterPromptSection /> },
+    { id: "services", element: <ServicesSection /> },
+    { id: "stats", element: <StatsSection /> },
+    { id: "about", element: <AboutSection /> },
+    { id: "leaderboard", element: <LeaderboardSection /> },
+    { id: "news", element: <NewsSection /> },
+    { id: "jobs", element: <JobsSection /> },
+    { id: "volunteer", element: <VolunteerStrip /> },
+    { id: "devices", element: <DevicesSection /> },
+    { id: "siteBook", element: <SiteBookSection /> },
+    { id: "cta", element: <CTASection /> },
+  ];
+  const layout = Array.isArray(siteSettings.homeSections) ? siteSettings.homeSections : DEFAULT_HOME_SECTIONS;
+  const sectionLayout = [...sections]
+    .map((section, fallbackOrder) => ({
+      ...section,
+      setting: layout.find((entry: any) => entry.id === section.id),
+      fallbackOrder,
+    }))
+    .filter(({ setting }) => setting?.visible !== false)
+    .sort((a, b) => (a.setting?.order ?? a.fallbackOrder) - (b.setting?.order ?? b.fallbackOrder));
 
   return (
     <div className="min-h-screen flex flex-col" style={{ backgroundColor: "hsl(35 28% 97%)" }}>
       <Navbar />
       <main className="flex-1">
-        <HeroSection />
-        <QuickDonateStrip />
-        <RegisterPromptSection />
-        <ServicesSection />
-        <StatsSection />
-        <AboutSection />
-        <LeaderboardSection />
-        <NewsSection />
-        <JobsSection />
-        <VolunteerStrip />
-        <DevicesSection />
-        <SiteBookSection />
-        <CTASection />
+        {sectionLayout.map((section) => <div key={section.id}>{section.element}</div>)}
       </main>
       <Footer />
       <WhatsAppButton />

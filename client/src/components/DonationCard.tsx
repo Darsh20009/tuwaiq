@@ -734,9 +734,8 @@ export function DonationCard() {
       {/* ─── Inline Bank Transfer Panel ─────────────────────────── */}
       {btPanel !== "hidden" && (() => {
         const vals = form.getValues();
-        const bankKey = campaignToType[vals.campaignId || ""] || "general";
-        const bankInfo = BANK_ACCOUNTS[bankKey] || BANK_ACCOUNTS.general;
-        const campaignLabel = CAMPAIGN_OPTIONS.find(c => c.id === vals.campaignId)?.label || "التبرع";
+        const bankInfo = selectedBank;
+        const campaignLabel = campaignOptions.find((option) => option.id === vals.campaignId)?.label || "التبرع";
         return (
           <div className="border-t" style={{ borderColor: "hsl(35 15% 88%)" }}>
             {btPanel === "upload" && (

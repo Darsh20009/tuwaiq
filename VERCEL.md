@@ -183,6 +183,11 @@ The `deployment lockfiles` regression test checks both files for internal-only
 hosts. After pushing the fix, start a new Vercel build from the updated commit;
 do not retry an older deployment's source snapshot.
 
+If the error persists while this check passes, verify that Vercel is building
+the expected Git commit and that `NPM_CONFIG_REGISTRY` is not set to a
+Replit-only registry. Unset that override or set it to
+`https://registry.npmjs.org/` in the Vercel project settings.
+
 References:
 - https://vercel.com/docs/services
 - https://vercel.com/docs/services/bindings

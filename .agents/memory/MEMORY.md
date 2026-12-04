@@ -4,3 +4,4 @@
 - [Admin-controlled services](hajj-umrah-replacement.md) — user wants to add, hide, and replace services such as Hajj sponsorship without code changes.
 - [Poster generator path](poster-route.md) — route is /admin/posters not /admin/poster-generator; poster redesign adds corner ornaments & Islamic geometry
 - [SEO middleware](seo-notes.md) — static lookup at step 2 AND step 5; /service/:slug covered; pre-existing TS errors in routes.ts/Profile.tsx are harmless
+- [Donation baseline](donation-baseline.md) — 3,324 SAR is a previously collected aggregate; do not invent a donation record or assign it to a service.

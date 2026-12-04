@@ -19,12 +19,18 @@
 - **ThemeProvider REMOVED** — no dark mode; always light mode
 - **CSS Variables** in `client/src/index.css`: HSL variables for `:root` only (emerald #2E8B57, teal, gold accent) with glassmorphism utilities (`.glass-card`, `.btn-premium`, `.luxury-card`, `.text-gradient`)
 - **Premium Navbar** at `client/src/components/Navbar.tsx`: top info bar, glassmorphism scroll effect, "تبرع الآن" gradient CTA (no dark toggle), Arabic RTL layout with clean white dropdowns
-- **3 Hardcoded Services** in Home.tsx `staticServices` array (always rendered): سقيا الماء, سلة رمضانية, إفطار صائم — each with pricing tiers + icons
+- **الخدمات العامة** تُحمّل من كتالوج الخدمات المنشور وتُدار من `/admin/services`؛ لا تضف خدمات ثابتة داخل الواجهة
 - **Wave Dividers**: SVG wave dividers added to StatsSection and CTASection for premium visual flow
 - **Dotted Pattern Backgrounds**: Radial dot patterns on green sections for subtle texture
-- **WebAuthn Biometric Login**: routes at `/api/auth/webauthn/challenge|register|authenticate`; "الدخول بالبصمة" button in Login.tsx
+- **Biometric login**: disabled until complete WebAuthn attestation and assertion verification is implemented; register/authenticate routes return 410.
 
 ## Admin System — Power Features
+### تخصيص الموقع والخدمات
+- `/admin/services`: إضافة وتعديل وترتيب ونشر وإخفاء وأرشفة الخدمات، مع مبالغ التبرع والحدود البنكية والصور وسجل الاستعادة.
+- `/admin/settings`: بيانات الجمعية والألوان وترتيب/إظهار أقسام الصفحة الرئيسية؛ نسخ الاستعادة لا تغيّر الإعدادات المالية.
+- `/admin/campaigns`: إدارة الحملات وأهدافها وفئات التبرع؛ إزالة الحملة تحفظها كأرشيف إذا ارتبطت بتبرعات.
+- راجع `CUSTOMIZATION.md` لخطوات الاستخدام واستعادة الخدمات والحملات الافتراضية دون تكرار الموجود.
+
 ### إدارة التبرعات (`/admin/donations`)
 - **مسار**: `GET /api/admin/donations` — كل التبرعات مع فلاتر (حالة، نوع، تاريخ، بحث)
 - **تأكيد/رفض يدوي**: `PATCH /api/admin/donations/:id` — تغيير الحالة + ملاحظة إدارية

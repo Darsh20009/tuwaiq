@@ -45,6 +45,7 @@ export const campaignSchema = z.object({
   descriptionAr: z.string().optional(),
   goalAmount: z.number().min(0),
   currentAmount: z.number().default(0),
+  amountOptions: z.array(z.number().int().min(1).max(1000000)).max(8).default([]),
   startDate: z.date().optional(),
   endDate: z.date().optional(),
   status: z.enum(["active", "completed", "draft", "paused"]).default("draft"),

@@ -7,8 +7,7 @@ import { ZodError } from "zod";
 export class CampaignsController {
   async getCampaigns(req: Request, res: Response): Promise<void> {
     try {
-      const { status } = req.query;
-      const filter = status ? { status: status as string } : {};
+      const filter = { $or: [{ status: "active" }, { isActive: true }] };
       const campaigns = await campaignsService.getCampaigns(filter);
       res.json({ success: true, data: campaigns });
     } catch (error) {
@@ -68,8 +67,15 @@ export class CampaignsController {
   async deleteCampaign(req: Request, res: Response): Promise<void> {
     try {
       const id = req.params.id as string;
-      await campaignsService.deleteCampaign(id);
-      res.json({ success: true, message: "تم حذف الحملة بنجاح" });
+      const result = await campaignsService.deleteCampaign(id);
+      res.json({
+        success: true,
+        archived: result.archived,
+        linkedDonations: result.linkedDonations,
+        message: result.archived
+          ? `أُرشفت الحملة لحفظ سجل ${result.linkedDonations} تبرعاً مرتبطاً بها`
+          : "تم حذف الحملة",
+      });
     } catch (error) {
       handleError(error, res);
     }
