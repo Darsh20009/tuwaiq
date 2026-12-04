@@ -98,6 +98,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useLocation } from "wouter";
 import { ChevronRight, AlertTriangle, RefreshCw } from "lucide-react";
 import React from "react";
+import InitialPasswordChange from "@/pages/InitialPasswordChange";
 
 const DASHBOARD_ROOTS = ["/admin", "/employee", "/delivery"];
 
@@ -273,6 +274,8 @@ function RoleBasedEmployeeDashboard() {
 import AdminReports from "@/pages/admin/AdminReports";
 
 function Router() {
+  const { user } = useAuth();
+  if ((user as any)?.requiresCredentialUpdate) return <InitialPasswordChange />;
   return (
     <Switch>
       <Route path="/" component={Home} />

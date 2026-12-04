@@ -91,6 +91,7 @@ export class AuthService {
     if (!user || (user.status && user.status !== "active")) throw new UnauthorizedError("بيانات الدخول غير صحيحة");
 
     if (!user.password) throw new UnauthorizedError("بيانات الدخول غير صحيحة");
+    if (user.mustChangePassword) throw new AppError("استخدم صفحة تسجيل الدخول الرئيسية لتغيير كلمة المرور المؤقتة", 403);
     const isMatch = await this.comparePassword(password, user.password);
     if (!isMatch) throw new UnauthorizedError("بيانات الدخول غير صحيحة");
 
@@ -99,6 +100,7 @@ export class AuthService {
       role: user.role,
       email: user.email,
       mobile: user.mobile,
+      credentialVersion: user.credentialVersion || 0,
     };
 
     const accessToken = generateAccessToken(payload);
@@ -120,12 +122,16 @@ export class AuthService {
       
       const user = await User.findById(payload.userId);
       if (!user) throw new UnauthorizedError("المستخدم غير موجود");
+      if (user.mustChangePassword || (user.credentialVersion || 0) !== (payload.credentialVersion || 0)) {
+        throw new UnauthorizedError("أعد تسجيل الدخول");
+      }
 
       const newPayload: JwtPayload = {
         userId: user._id.toString(),
         role: user.role,
         email: user.email,
         mobile: user.mobile,
+        credentialVersion: user.credentialVersion || 0,
       };
 
       const accessToken = generateAccessToken(newPayload);

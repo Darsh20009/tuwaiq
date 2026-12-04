@@ -26,6 +26,7 @@ export function toPublicUser(user: any): any {
   if (!user || typeof user !== "object") return user;
   const plain = typeof user.toObject === "function" ? user.toObject() : user;
   const result = { ...plain };
+  result.requiresCredentialUpdate = plain.mustChangePassword === true;
 
   for (const key of Object.keys(result)) {
     if (/password|token|secret/i.test(key) || key === "__v" || key === "webauthnCredentials") {

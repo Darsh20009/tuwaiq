@@ -7,6 +7,9 @@ export interface IUser extends Document {
   mobile?: string;
   phone?: string;
   password?: string;
+  mustChangePassword?: boolean;
+  temporaryPasswordExpiresAt?: Date;
+  credentialVersion?: number;
   address?: string;
   role: "admin" | "manager" | "employee" | "accountant" | "delivery" | "programmer" | "sales" | "donor" | "user";
   status: "active" | "inactive" | "suspended";
@@ -31,6 +34,9 @@ const UserSchema = new Schema<IUser>(
     mobile: { type: String },
     phone: { type: String },
     password: { type: String },
+    mustChangePassword: { type: Boolean, default: false },
+    temporaryPasswordExpiresAt: { type: Date },
+    credentialVersion: { type: Number, default: 0 },
     address: { type: String },
     role: {
       type: String,

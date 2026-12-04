@@ -141,6 +141,10 @@ export async function registerRoutes(
           const cleanMobile = normalizeMobileNumber(mobile);
           
           const user = await storage.getUserByMobile(cleanMobile);
+          if ((user as any)?.mustChangePassword && (!(user as any).temporaryPasswordExpiresAt ||
+            new Date((user as any).temporaryPasswordExpiresAt).getTime() <= Date.now())) {
+            return done(null, false, { message: "انتهت صلاحية الدخول المؤقت" });
+          }
           if (!user || !user.password || user.status === "inactive" || user.status === "suspended" || (user as any).isActive === false || !(await comparePasswords(password, user.password))) {
             return done(null, false, { message: "رقم الجوال أو كلمة المرور غير صحيحة" });
           }
@@ -193,6 +197,8 @@ export async function registerRoutes(
               mobile: user.mobile || "",
               role: user.role || "user",
               isPublicDonor: !!user.isPublicDonor,
+              credentialVersion: user.credentialVersion || 0,
+              mustChangePassword: user.mustChangePassword === true,
             } as unknown as User;
             return done(null, sessionUser);
           } catch (err) {
@@ -250,6 +256,8 @@ export async function registerRoutes(
               mobile: user.mobile || "",
               role: user.role || "user",
               isPublicDonor: !!user.isPublicDonor,
+              credentialVersion: user.credentialVersion || 0,
+              mustChangePassword: user.mustChangePassword === true,
             } as unknown as User;
             return done(null, sessionUser);
           } catch (err) {
@@ -260,10 +268,13 @@ export async function registerRoutes(
     );
   }
 
-  passport.serializeUser((user: any, done) => done(null, user.id));
-  passport.deserializeUser(async (id: any, done) => {
+  passport.serializeUser((user: any, done) => done(null, { id: user.id, credentialVersion: user.credentialVersion || 0 }));
+  passport.deserializeUser(async (sessionUser: any, done) => {
     try {
+      const id = typeof sessionUser === "string" ? sessionUser : sessionUser.id;
       const user = await storage.getUser(String(id));
+      const sessionVersion = typeof sessionUser === "string" ? 0 : sessionUser.credentialVersion || 0;
+      if (user && Number((user as any).credentialVersion || 0) !== sessionVersion) return done(null, false);
       done(null, user);
     } catch (err) {
       done(err);
@@ -507,8 +518,49 @@ export async function registerRoutes(
     }
   });
 
-  app.post(api.auth.login.path, passport.authenticate("local"), (req, res) => {
-    res.json(toPublicUser(req.user));
+  app.post(api.auth.login.path, (req, res, next) => {
+    passport.authenticate("local", (err: Error | null, user: any) => {
+      if (err) return next(err);
+      if (!user) return res.status(401).json({ message: "رقم الجوال أو كلمة المرور غير صحيحة، أو انتهت صلاحية الدخول المؤقت" });
+      req.session.regenerate((sessionError) => {
+        if (sessionError) return next(sessionError);
+        req.login(user, (loginError) => {
+          if (loginError) return next(loginError);
+          res.json(toPublicUser(user));
+        });
+      });
+    })(req, res, next);
+  });
+
+  app.post("/api/auth/change-initial-password", async (req, res, next) => {
+    if (!req.isAuthenticated()) return res.status(401).json({ message: "سجّل الدخول أولاً" });
+    const user = req.user as any;
+    if (!user.mustChangePassword) return res.status(409).json({ message: "لا يوجد تغيير إلزامي معلق" });
+    const { newPassword, confirmPassword } = req.body || {};
+    if (typeof newPassword !== "string" || newPassword.length < 12 || newPassword.length > 128) {
+      return res.status(400).json({ message: "اختر كلمة مرور بين 12 و128 حرفاً" });
+    }
+    if (newPassword !== confirmPassword) return res.status(400).json({ message: "كلمتا المرور غير متطابقتين" });
+    try {
+      if (await comparePasswords(newPassword, user.password)) return res.status(400).json({ message: "اختر كلمة مختلفة عن كلمة المرور المؤقتة" });
+      const now = new Date();
+      const result = await usersCollection.updateOne(
+        { _id: new ObjectId(user.id), password: user.password, mustChangePassword: true, temporaryPasswordExpiresAt: { $gt: now } },
+        { $set: { password: await hashPassword(newPassword), mustChangePassword: false, updatedAt: now },
+          $inc: { credentialVersion: 1 }, $unset: { temporaryPasswordExpiresAt: "", setupToken: "", setupTokenExpiry: "" } },
+      );
+      if (result.modifiedCount !== 1) return res.status(409).json({ message: "انتهت صلاحية الجلسة المؤقتة. أعد تسجيل الدخول" });
+      const updated = await storage.getUser(user.id);
+      req.session.regenerate((err) => {
+        if (err) return next(err);
+        req.login(updated!, (loginError) => {
+          if (loginError) return next(loginError);
+          res.clearCookie("accessToken");
+          res.clearCookie("refreshToken");
+          res.json(toPublicUser(updated));
+        });
+      });
+    } catch (err) { next(err); }
   });
 
   app.post(api.auth.logout.path, (req, res) => {

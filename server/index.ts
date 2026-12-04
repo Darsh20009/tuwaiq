@@ -1,6 +1,7 @@
 import express, { type Request, Response, NextFunction } from "express";
 import path from "path";
 import { registerRoutes } from "./routes";
+import { enforceCredentialUpdate } from "./core/credentialUpdate";
 import { serveStatic } from "./static";
 import { createServer } from "http";
 import { connectToMongo } from "./db";
@@ -270,6 +271,7 @@ export async function initializeApplication() {
   );
   app.use(passport.initialize());
   app.use(passport.session());
+  app.use(enforceCredentialUpdate);
 
   // =====================
   // SEO middleware (bot detection for social media sharing)

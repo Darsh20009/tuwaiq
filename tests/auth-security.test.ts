@@ -12,6 +12,7 @@ import {
 } from "../server/core/authSecurity";
 import { UserModel } from "../server/models/User.model";
 import { authService } from "../server/modules/auth/auth.service";
+import { enforceCredentialUpdate } from "../server/core/credentialUpdate";
 
 const scryptAsync = promisify(scrypt);
 
@@ -90,4 +91,28 @@ test("modular login never authenticates without a password", async () => {
     authService.loginUser({ mobile: "501234567" }),
     /بيانات الدخول غير صحيحة/,
   );
+});
+
+test("temporary accounts cannot access APIs until credentials are replaced", () => {
+  for (const path of ["/api/admin/settings", "/api/user/profile", "/api/v2/auth/refresh", "/api/donations"]) {
+    let status = 0;
+    let advanced = false;
+    const response: any = { status(value: number) { status = value; return this; }, json() {} };
+    enforceCredentialUpdate({ path, user: { mustChangePassword: true } } as any, response, () => { advanced = true; });
+    assert.equal(status, 403);
+    assert.equal(advanced, false);
+  }
+  for (const path of ["/api/auth/me", "/api/auth/logout", "/api/auth/change-initial-password"]) {
+    let advanced = false;
+    enforceCredentialUpdate({ path, user: { mustChangePassword: true } } as any, {} as any, () => { advanced = true; });
+    assert.equal(advanced, true);
+  }
+});
+
+test("public user exposes the forced-change flag but never temporary credentials", () => {
+  const user = toPublicUser({ name: "Test", mustChangePassword: true, password: "not-returned", temporaryPasswordExpiresAt: new Date() });
+  assert.equal(user.requiresCredentialUpdate, true);
+  assert.equal("mustChangePassword" in user, false);
+  assert.equal("temporaryPasswordExpiresAt" in user, false);
+  assert.equal("password" in user, false);
 });

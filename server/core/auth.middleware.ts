@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 import { createHmac, randomBytes } from "crypto";
 import { UnauthorizedError, ForbiddenError } from "./errors";
+import { UserModel } from "../models/User.model";
 
 function getSigningSecret(name: string, purpose: string): string {
   const explicitSecret = process.env[name];
@@ -26,6 +27,7 @@ export interface JwtPayload {
   role: string;
   email?: string;
   mobile?: string;
+  credentialVersion?: number;
 }
 
 export function generateAccessToken(payload: JwtPayload): string {
@@ -44,13 +46,16 @@ export function verifyRefreshToken(token: string): JwtPayload {
   return jwt.verify(token, JWT_REFRESH_SECRET) as JwtPayload;
 }
 
-export function requireAuth(req: Request, res: Response, next: NextFunction): void {
+export async function requireAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     // Check JWT first
     const authHeader = req.headers.authorization;
     if (authHeader && authHeader.startsWith("Bearer ")) {
       const token = authHeader.substring(7);
       const payload = verifyAccessToken(token);
+      const account = await UserModel.findById(payload.userId);
+      if (!account || account.mustChangePassword || account.status !== "active" || (account.credentialVersion || 0) !== (payload.credentialVersion || 0)) throw new UnauthorizedError();
+      payload.role = account.role;
       (req as any).jwtUser = payload;
       (req as any).currentUser = payload;
       return next();
@@ -60,6 +65,9 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
     const cookieToken = req.cookies?.accessToken;
     if (cookieToken) {
       const payload = verifyAccessToken(cookieToken);
+      const account = await UserModel.findById(payload.userId);
+      if (!account || account.mustChangePassword || account.status !== "active" || (account.credentialVersion || 0) !== (payload.credentialVersion || 0)) throw new UnauthorizedError();
+      payload.role = account.role;
       (req as any).jwtUser = payload;
       (req as any).currentUser = payload;
       return next();
