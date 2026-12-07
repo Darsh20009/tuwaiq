@@ -34,7 +34,7 @@ function invalidateCache(...keys: string[]) {
 const SITE_SETTINGS_REVISION_KEYS = [
   "siteName", "siteNameEn", "phone", "email", "address", "website", "whatsapp",
   "twitter", "instagram", "facebook", "youtube", "logoUrl",
-  "brandPrimaryColor", "brandAccentColor", "homeSections", "showDonationStats",
+  "brandPrimaryColor", "brandAccentColor", "homeSections", "homeStats", "showDonationStats",
 ] as const;
 
 function getSiteSettingsSnapshot(settings: Record<string, any> | null | undefined) {
@@ -2941,7 +2941,7 @@ export async function registerRoutes(
       if (!contactInput.success) return res.status(400).json({ message: contactInput.error.issues[0].message });
       Object.assign(body, contactInput.data);
       const appearanceInput = Object.fromEntries(
-        ["brandPrimaryColor", "brandAccentColor", "historicalDonationTotal", "homeSections"]
+        ["brandPrimaryColor", "brandAccentColor", "historicalDonationTotal", "homeSections", "homeStats"]
           .filter((key) => Object.hasOwn(body, key))
           .map((key) => [key, body[key]]),
       );
@@ -2949,7 +2949,9 @@ export async function registerRoutes(
       if (!appearance.success) {
         return res.status(400).json({ message: appearance.error.issues[0]?.message || "إعدادات الهوية أو أقسام الصفحة غير صالحة" });
       }
-      if (!Array.isArray(body.homeSections) || body.homeSections.length === 0) body.homeSections = DEFAULT_HOME_SECTIONS;
+      if (Object.hasOwn(body, "homeSections") && (!Array.isArray(body.homeSections) || body.homeSections.length === 0)) {
+        body.homeSections = DEFAULT_HOME_SECTIONS;
+      }
       const previousSettings = await db.collection("settings").findOne({});
       const oldSnapshot = getSiteSettingsSnapshot(previousSettings as Record<string, any> | null);
       const nextSnapshot = getSiteSettingsSnapshot({ ...previousSettings, ...body, ...appearance.data });
@@ -2987,7 +2989,7 @@ export async function registerRoutes(
       if (!contactInput.success) return res.status(400).json({ message: contactInput.error.issues[0].message });
       Object.assign(body, contactInput.data);
       const appearanceInput = Object.fromEntries(
-        ["brandPrimaryColor", "brandAccentColor", "historicalDonationTotal", "homeSections"]
+        ["brandPrimaryColor", "brandAccentColor", "historicalDonationTotal", "homeSections", "homeStats"]
           .filter((key) => Object.hasOwn(body, key))
           .map((key) => [key, body[key]]),
       );
@@ -2995,7 +2997,9 @@ export async function registerRoutes(
       if (!appearance.success) {
         return res.status(400).json({ message: appearance.error.issues[0]?.message || "إعدادات الهوية أو أقسام الصفحة غير صالحة" });
       }
-      if (!Array.isArray(body.homeSections) || body.homeSections.length === 0) body.homeSections = DEFAULT_HOME_SECTIONS;
+      if (Object.hasOwn(body, "homeSections") && (!Array.isArray(body.homeSections) || body.homeSections.length === 0)) {
+        body.homeSections = DEFAULT_HOME_SECTIONS;
+      }
       const previousSettings = await db.collection("settings").findOne({});
       const oldSnapshot = getSiteSettingsSnapshot(previousSettings as Record<string, any> | null);
       const nextSnapshot = getSiteSettingsSnapshot({ ...previousSettings, ...body, ...appearance.data });
@@ -3050,7 +3054,7 @@ export async function registerRoutes(
       if (!revision?.snapshot) return res.status(404).json({ message: "النسخة غير موجودة" });
       const snapshot = getSiteSettingsSnapshot(revision.snapshot as Record<string, any>);
       const appearanceInput = Object.fromEntries(
-        ["brandPrimaryColor", "brandAccentColor", "homeSections"]
+        ["brandPrimaryColor", "brandAccentColor", "homeSections", "homeStats"]
           .filter((key) => Object.hasOwn(snapshot, key))
           .map((key) => [key, snapshot[key]]),
       );

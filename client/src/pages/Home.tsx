@@ -26,7 +26,7 @@ import { useSEO } from "@/hooks/use-seo";
 import { useAuth } from "@/hooks/use-auth";
 import { SiApple } from "react-icons/si";
 import { getServiceIcon, getServiceTheme, type ManagedService } from "@/lib/serviceCatalog";
-import { DEFAULT_HOME_SECTIONS, HISTORICAL_DONATION_DEFAULT, HOME_SECTIONS } from "@shared/site-appearance";
+import { DEFAULT_HOME_SECTIONS, HISTORICAL_DONATION_DEFAULT, HOME_SECTIONS, HOME_STATS, type HomeStatId } from "@shared/site-appearance";
 
 type Slide = {
   mediaType: "image" | "video";
@@ -475,37 +475,37 @@ function ServicesSection() {
   );
 }
 
-function StatsSection() {
+function StatsSection({ homeStats }: { homeStats?: Array<{ id: HomeStatId; label: string; value: string }> }) {
   const { data: liveStats } = useQuery<any>({
     queryKey: ["/api/public/stats"],
     retry: false,
     staleTime: 5 * 60 * 1000,
   });
 
-  const { data: topDonors } = useQuery<any[]>({
-    queryKey: ["/api/donations/top-donors"],
-    retry: false,
-    staleTime: 5 * 60 * 1000,
-  });
+  const getStat = (id: HomeStatId) => homeStats?.find((stat) => stat.id === id) || HOME_STATS.find((stat) => stat.id === id)!;
 
   const stats = [
     {
-      label: "مستفيد",
-      value: liveStats?.beneficiariesCount ? `+${Number(liveStats.beneficiariesCount).toLocaleString("ar-SA")}` : "+8,350",
+      id: "beneficiaries" as const,
+      label: getStat("beneficiaries").label,
+      value: getStat("beneficiaries").value,
       icon: Users,
     },
     {
-      label: "مشروع منجز",
-      value: liveStats?.campaignsCount ? `+${Number(liveStats.campaignsCount).toLocaleString("ar-SA")}` : "+450",
+      id: "projects" as const,
+      label: getStat("projects").label,
+      value: getStat("projects").value,
       icon: CheckCircle2,
     },
     {
-      label: "متبرع كريم",
-      value: topDonors?.length ? `+${Number(topDonors.length * 120).toLocaleString("ar-SA")}` : "+1,200",
+      id: "donors" as const,
+      label: getStat("donors").label,
+      value: getStat("donors").value,
       icon: Heart,
     },
     {
-      label: "إجمالي التبرعات (ر.س)",
+      id: "donations" as const,
+      label: getStat("donations").label,
       value: `${Number(liveStats?.totalDonations ?? HISTORICAL_DONATION_DEFAULT).toLocaleString("ar-SA")}`,
       icon: Handshake,
     },
@@ -536,12 +536,15 @@ function StatsSection() {
               transition={{ delay: i * 0.1 }}
               className="text-center"
               data-testid={`stat-${i}`}
+              data-platform-editor-entity="homeStat"
+              data-platform-editor-id={s.id}
+              data-platform-editor-label={`إحصائية: ${s.label}`}
             >
               <div className="w-16 h-16 rounded-2xl flex items-center justify-center mx-auto mb-4" style={{ backgroundColor: "rgba(255,255,255,0.15)", border: "1px solid rgba(255,255,255,0.2)" }}>
                 <s.icon className="w-8 h-8 text-white" />
               </div>
-              <h4 className="text-4xl md:text-5xl font-black font-heading text-white mb-1">{s.value}</h4>
-              <p className="text-white/70 text-sm font-medium">{s.label}</p>
+              <h4 data-platform-editor-stat-value className="text-4xl md:text-5xl font-black font-heading text-white mb-1">{s.value}</h4>
+              <p data-platform-editor-stat-label className="text-white/70 text-sm font-medium">{s.label}</p>
             </motion.div>
           ))}
         </div>
@@ -1017,7 +1020,7 @@ export default function Home() {
     { id: "quickDonate", element: <QuickDonateStrip /> },
     { id: "registerPrompt", element: <RegisterPromptSection /> },
     { id: "services", element: <ServicesSection /> },
-    { id: "stats", element: <StatsSection /> },
+    { id: "stats", element: <StatsSection homeStats={siteSettings.homeStats} /> },
     { id: "about", element: <AboutSection /> },
     { id: "leaderboard", element: <LeaderboardSection /> },
     { id: "news", element: <NewsSection /> },
