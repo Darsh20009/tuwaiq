@@ -27,8 +27,20 @@ import crypto from "crypto";
  *   - Plaintext : JSON array, field names camelCase (currencyCode, trackId, etc.)
  */
 
-const GATEWAY_API_URL = "https://digitalpayments.alrajhibank.com.sa/pg/payment/hosted.htm";
-const GATEWAY_PAGE_URL = "https://digitalpayments.alrajhibank.com.sa/pg/paymentpage.htm";
+export type RajhiGatewayEnvironment = "test" | "live";
+
+export function getRajhiGatewayEndpoints(environment = process.env.RAJHI_ENVIRONMENT) {
+  const isTest = environment?.trim().toLowerCase() === "test";
+  const origin = isTest
+    ? "https://securepayments.alrajhibank.com.sa"
+    : "https://digitalpayments.alrajhibank.com.sa";
+  return {
+    hostedUrl: `${origin}/pg/payment/hosted.htm`,
+    inquiryUrl: `${origin}/pg/payment/tranportal.htm`,
+    paymentPageUrl: `${origin}/pg/paymentpage.htm`,
+  };
+}
+
 const AES_IV = "PGKEYENCDECIVSPC";
 
 // ─── AES helpers ─────────────────────────────────────────────────────────────
@@ -215,7 +227,7 @@ export async function inquireRajhiPayment(params: {
   // [PCI DSS 10.3] Log only non-sensitive metadata, never payment data or keys
   let responseText = "";
   try {
-    const response = await fetch(GATEWAY_API_URL, {
+    const response = await fetch(getRajhiGatewayEndpoints().inquiryUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json", "Accept": "application/json" },
       body: requestBody,
@@ -296,6 +308,7 @@ export async function initiateRajhiPayment(params: {
   approvalUrl: string;
   errorUrl: string;
 }): Promise<RajhiPaymentResult> {
+  const endpoints = getRajhiGatewayEndpoints();
   // 1. Build JSON plaintext (confirmed format from Neoleap support)
   const amountStr = params.amountSAR.toFixed(2); // SAR decimal, NOT halalas
 
@@ -332,7 +345,7 @@ export async function initiateRajhiPayment(params: {
     responseURL: params.approvalUrl,
   }]);
 
-  const response = await fetch(GATEWAY_API_URL, {
+  const response = await fetch(endpoints.hostedUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -395,7 +408,7 @@ export async function initiateRajhiPayment(params: {
     if (firstColonIdx < 0) {
       // No colon — treat entire string as PaymentID
       paymentId = resultStr.trim();
-      redirectUrl = `${GATEWAY_PAGE_URL}?PaymentID=${paymentId}`;
+      redirectUrl = `${endpoints.paymentPageUrl}?PaymentID=${paymentId}`;
     } else {
       paymentId = resultStr.substring(0, firstColonIdx).trim();
       const baseUrl = resultStr.substring(firstColonIdx + 1).trim();
