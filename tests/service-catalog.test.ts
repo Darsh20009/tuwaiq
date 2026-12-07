@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ObjectId } from "mongodb";
-import { DEFAULT_HOME_SECTIONS, siteAppearanceSchema } from "../shared/site-appearance";
+import { DEFAULT_HOME_SECTIONS, HOME_STATS, siteAppearanceSchema } from "../shared/site-appearance";
 import { serviceInputSchema } from "../shared/service-catalog";
 import { campaignSchema } from "../shared/schema";
 import { LEGACY_CAMPAIGN_DEFAULTS } from "../shared/campaign-catalog";
@@ -35,10 +35,17 @@ test("service and homepage appearance settings reject unsafe input", () => {
     brandPrimaryColor: "#2e8b57",
     brandAccentColor: "#bc8a54",
     homeSections: DEFAULT_HOME_SECTIONS,
+    homeStats: [...HOME_STATS],
   }).success, true);
   assert.equal(siteAppearanceSchema.safeParse({ brandPrimaryColor: "red" }).success, false);
   assert.equal(siteAppearanceSchema.safeParse({
     homeSections: [{ ...DEFAULT_HOME_SECTIONS[0] }, { ...DEFAULT_HOME_SECTIONS[0], order: 1 }],
+  }).success, false);
+  assert.equal(siteAppearanceSchema.safeParse({
+    homeStats: [{ ...HOME_STATS[0] }, { ...HOME_STATS[0] }],
+  }).success, false);
+  assert.equal(siteAppearanceSchema.safeParse({
+    homeStats: [{ ...HOME_STATS[0], label: "" }],
   }).success, false);
   assert.equal(campaignSchema.safeParse({
     title: "حملة",

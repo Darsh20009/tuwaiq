@@ -35,6 +35,8 @@ environment. Replit Secrets are not automatically copied to Vercel.
 | `SESSION_SECRET` | Strong session signing secret, at least 32 characters. |
 | `JWT_SECRET` | Required for the existing token-based authentication and privileged recurring-donation processing endpoint. |
 | `APP_URL`, `BASE_URL` | Canonical public domain for links, SEO and callbacks: `https://www.tuwaiqassociation.sa`. The apex redirects to `www`. |
+| `RAJHI_ENVIRONMENT` | Optional gateway environment: `live` (default) or `test`. Use `test` only with the bank's test credentials and a reachable, non-production callback deployment. |
+| `RAJHI_TRANPORTAL_ID`, `RAJHI_TRANPORTAL_PASSWORD`, `RAJHI_RESOURCE_KEY` | Complete Al Rajhi credential set for the selected environment. In Vercel, this set takes priority over values saved in admin settings. |
 | `CRON_SECRET` | Strong secret used to authorize scheduled requests with `Authorization: Bearer …`. |
 | `ENABLE_PAYMENT_JOBS` | Set to `true` **only** in Production after deliberately configuring and testing the payment and email services. Otherwise scheduled requests return 503 without processing donations. |
 
@@ -46,7 +48,21 @@ secret environment settings, not source code. Register
 same canonical host for `BASE_URL` and `APP_URL`. MongoDB must allow connections
 from the Vercel environment. Payment providers may require approved outbound IPs.
 
-Do not use live gateway/email credentials to test Preview deployments.
+For Rajhi payments, configure all three `RAJHI_*` variables together. If any of
+them is set, the app uses the environment set exclusively and reports missing
+fields instead of mixing it with admin-database credentials. Admin settings are
+used only when none of the Rajhi environment variables is set.
+
+The live payment initiation endpoint is
+`https://digitalpayments.alrajhibank.com.sa/pg/payment/hosted.htm?param=paymentInit`.
+Action 8 inquiries use
+`https://digitalpayments.alrajhibank.com.sa/pg/payment/tranportal.htm`.
+
+Do not use live gateway/email credentials to test Preview deployments. The
+Replit development preview is private and must not be used for a real payment
+or as a bank callback URL. Use the canonical `www` host for production
+callbacks; for a test deployment, use a publicly reachable callback on that
+test deployment and keep it separate from the production database.
 
 ## Scheduled jobs
 

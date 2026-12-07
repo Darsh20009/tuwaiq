@@ -27,8 +27,97 @@ import crypto from "crypto";
  *   - Plaintext : JSON array, field names camelCase (currencyCode, trackId, etc.)
  */
 
-const GATEWAY_API_URL = "https://digitalpayments.alrajhibank.com.sa/pg/payment/hosted.htm";
-const GATEWAY_PAGE_URL = "https://digitalpayments.alrajhibank.com.sa/pg/paymentpage.htm";
+export type RajhiGatewayEnvironment = "test" | "live";
+export type RajhiCredentialSource = "environment" | "admin_settings" | "none";
+
+export interface RajhiCredentials {
+  tranportalId: string;
+  tranportalPassword: string;
+  resourceKey: string;
+}
+
+export interface RajhiCredentialResolution {
+  configured: boolean;
+  source: RajhiCredentialSource;
+  credentials?: RajhiCredentials;
+  missingFields: string[];
+}
+
+/**
+ * Prefer the deployment's protected environment settings as one complete set.
+ * Never mix a partial environment set with values stored in the admin database.
+ * The database settings remain a fallback for environments without any gateway
+ * environment variables configured.
+ */
+export function resolveRajhiCredentials(
+  siteSettings: Record<string, unknown> | null | undefined,
+  env: Record<string, string | undefined> = process.env,
+): RajhiCredentialResolution {
+  const clean = (value: unknown): string =>
+    typeof value === "string" ? value.trim() : "";
+
+  const environmentCredentials: RajhiCredentials = {
+    tranportalId: clean(env.RAJHI_TRANPORTAL_ID),
+    tranportalPassword: clean(env.RAJHI_TRANPORTAL_PASSWORD),
+    resourceKey: clean(env.RAJHI_RESOURCE_KEY),
+  };
+  const environmentHasAny = Object.values(environmentCredentials).some(Boolean);
+
+  const adminCredentials: RajhiCredentials = {
+    tranportalId: clean(siteSettings?.rajhiTranportalId),
+    tranportalPassword: clean(siteSettings?.rajhiTranportalPassword),
+    resourceKey: clean(siteSettings?.rajhiResourceKey),
+  };
+
+  const fields: Array<[keyof RajhiCredentials, string]> = [
+    ["tranportalId", "Tranportal ID"],
+    ["tranportalPassword", "Tranportal password"],
+    ["resourceKey", "resource key"],
+  ];
+
+  const resolveSet = (
+    credentials: RajhiCredentials,
+    source: Exclude<RajhiCredentialSource, "none">,
+  ): RajhiCredentialResolution => {
+    const missingFields = fields
+      .filter(([key]) => !credentials[key])
+      .map(([, label]) => label);
+
+    return missingFields.length
+      ? { configured: false, source, missingFields }
+      : { configured: true, source, credentials, missingFields: [] };
+  };
+
+  if (environmentHasAny) {
+    return resolveSet(environmentCredentials, "environment");
+  }
+
+  const adminHasAny = Object.values(adminCredentials).some(Boolean);
+  if (adminHasAny) {
+    return resolveSet(adminCredentials, "admin_settings");
+  }
+
+  return {
+    configured: false,
+    source: "none",
+    missingFields: fields.map(([, label]) => label),
+  };
+}
+
+export function getRajhiGatewayEndpoints(environment = process.env.RAJHI_ENVIRONMENT) {
+  const isTest = environment?.trim().toLowerCase() === "test";
+  const origin = isTest
+    ? "https://securepayments.alrajhibank.com.sa"
+    : "https://digitalpayments.alrajhibank.com.sa";
+  return {
+    hostedUrl: isTest
+      ? `${origin}/pg/payment/hosted.htm`
+      : `${origin}/pg/payment/hosted.htm?param=paymentInit`,
+    inquiryUrl: `${origin}/pg/payment/tranportal.htm`,
+    paymentPageUrl: `${origin}/pg/paymentpage.htm`,
+  };
+}
+
 const AES_IV = "PGKEYENCDECIVSPC";
 
 // ─── AES helpers ─────────────────────────────────────────────────────────────
@@ -215,7 +304,7 @@ export async function inquireRajhiPayment(params: {
   // [PCI DSS 10.3] Log only non-sensitive metadata, never payment data or keys
   let responseText = "";
   try {
-    const response = await fetch(GATEWAY_API_URL, {
+    const response = await fetch(getRajhiGatewayEndpoints().inquiryUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json", "Accept": "application/json" },
       body: requestBody,
@@ -296,6 +385,7 @@ export async function initiateRajhiPayment(params: {
   approvalUrl: string;
   errorUrl: string;
 }): Promise<RajhiPaymentResult> {
+  const endpoints = getRajhiGatewayEndpoints();
   // 1. Build JSON plaintext (confirmed format from Neoleap support)
   const amountStr = params.amountSAR.toFixed(2); // SAR decimal, NOT halalas
 
@@ -332,7 +422,7 @@ export async function initiateRajhiPayment(params: {
     responseURL: params.approvalUrl,
   }]);
 
-  const response = await fetch(GATEWAY_API_URL, {
+  const response = await fetch(endpoints.hostedUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -395,7 +485,7 @@ export async function initiateRajhiPayment(params: {
     if (firstColonIdx < 0) {
       // No colon — treat entire string as PaymentID
       paymentId = resultStr.trim();
-      redirectUrl = `${GATEWAY_PAGE_URL}?PaymentID=${paymentId}`;
+      redirectUrl = `${endpoints.paymentPageUrl}?PaymentID=${paymentId}`;
     } else {
       paymentId = resultStr.substring(0, firstColonIdx).trim();
       const baseUrl = resultStr.substring(firstColonIdx + 1).trim();

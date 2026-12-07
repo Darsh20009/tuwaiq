@@ -14,7 +14,14 @@ import { pickPublicSettings } from "../server/core/publicSettings";
 import { calculateDonationTotals } from "../shared/donation-totals";
 import { DonationModel } from "../server/models/Donation.model";
 import { updateDonationStatus } from "../server/modules/donations/donations.service";
-import { aesEncryptVariant, initiateRajhiPayment, verifyRajhiCallback } from "../server/rajhi";
+import {
+  aesEncryptVariant,
+  getRajhiGatewayEndpoints,
+  initiateRajhiPayment,
+  inquireRajhiPayment,
+  resolveRajhiCredentials,
+  verifyRajhiCallback,
+} from "../server/rajhi";
 import {
   mongoUploadStorage, serveStoredUpload, findStoredUpload, deleteStoredUpload,
 } from "../server/core/uploadStorage";
@@ -183,6 +190,117 @@ test("Rajhi callback requires encrypted provider data and ignores simulation cla
   assert.equal(verified.amount, 12);
 });
 
+test("Rajhi inquiry uses the action 8 tranportal endpoint for each environment", () => {
+  assert.deepEqual(getRajhiGatewayEndpoints("live"), {
+    hostedUrl: "https://digitalpayments.alrajhibank.com.sa/pg/payment/hosted.htm?param=paymentInit",
+    inquiryUrl: "https://digitalpayments.alrajhibank.com.sa/pg/payment/tranportal.htm",
+    paymentPageUrl: "https://digitalpayments.alrajhibank.com.sa/pg/paymentpage.htm",
+  });
+  assert.deepEqual(getRajhiGatewayEndpoints("test"), {
+    hostedUrl: "https://securepayments.alrajhibank.com.sa/pg/payment/hosted.htm",
+    inquiryUrl: "https://securepayments.alrajhibank.com.sa/pg/payment/tranportal.htm",
+    paymentPageUrl: "https://securepayments.alrajhibank.com.sa/pg/paymentpage.htm",
+  });
+});
+
+test("Rajhi credentials prefer a complete environment set over admin settings", () => {
+  const result = resolveRajhiCredentials({
+    rajhiTranportalId: "old-admin-id",
+    rajhiTranportalPassword: "old-admin-password",
+    rajhiResourceKey: "old-admin-resource-key",
+  }, {
+    RAJHI_TRANPORTAL_ID: "  live-env-id  ",
+    RAJHI_TRANPORTAL_PASSWORD: "live-env-password",
+    RAJHI_RESOURCE_KEY: "live-env-resource-key",
+  });
+
+  assert.equal(result.configured, true);
+  assert.equal(result.source, "environment");
+  assert.deepEqual(result.credentials, {
+    tranportalId: "live-env-id",
+    tranportalPassword: "live-env-password",
+    resourceKey: "live-env-resource-key",
+  });
+});
+
+test("partial Rajhi environment settings do not mix with admin credentials", () => {
+  const result = resolveRajhiCredentials({
+    rajhiTranportalId: "admin-id",
+    rajhiTranportalPassword: "admin-password",
+    rajhiResourceKey: "admin-resource-key",
+  }, {
+    RAJHI_TRANPORTAL_ID: "env-id",
+    RAJHI_TRANPORTAL_PASSWORD: "",
+  });
+
+  assert.equal(result.configured, false);
+  assert.equal(result.source, "environment");
+  assert.equal(result.credentials, undefined);
+  assert.deepEqual(result.missingFields, ["Tranportal password", "resource key"]);
+});
+
+test("Rajhi credentials fall back to a complete admin set only when env is empty", () => {
+  const result = resolveRajhiCredentials({
+    rajhiTranportalId: " admin-id ",
+    rajhiTranportalPassword: "admin-password",
+    rajhiResourceKey: "admin-resource-key",
+  }, {});
+
+  assert.equal(result.configured, true);
+  assert.equal(result.source, "admin_settings");
+  assert.equal(result.credentials?.tranportalId, "admin-id");
+});
+
+test("Rajhi admin diagnostic never submits a payment or renders credential values", async () => {
+  const source = await readFile(
+    new URL("../server/modules/donations/donations.controller.ts", import.meta.url),
+    "utf8",
+  );
+  const start = source.indexOf("export async function rajhiDebug");
+  const end = source.indexOf("export async function serveRajhiPaymentPage", start);
+  assert.notEqual(start, -1);
+  assert.notEqual(end, -1);
+  const diagnostic = source.slice(start, end);
+
+  assert.doesNotMatch(diagnostic, /\bfetch\s*\(/);
+  assert.doesNotMatch(diagnostic, /tranportalPassword|resourceKey/);
+  assert.match(diagnostic, /gatewayRequestSent:\s*false/);
+});
+
+test("Rajhi action 8 inquiry posts to the live tranportal endpoint without exposing credentials", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalEnvironment = process.env.RAJHI_ENVIRONMENT;
+  delete process.env.RAJHI_ENVIRONMENT;
+  let capturedRequest: { url: string; body: string } | undefined;
+  globalThis.fetch = (async (input: any, init?: RequestInit) => {
+    capturedRequest = { url: String(input), body: String(init?.body || "") };
+    return new Response(JSON.stringify([{ status: "1", result: "CAPTURED" }]), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+
+  try {
+    const result = await inquireRajhiPayment({
+      tranportalId: "test-portal-id",
+      tranportalPassword: "test-only-password",
+      resourceKey: "12345678901234567890123456789012",
+      orderId: "test-order-id",
+      errorUrl: "https://www.tuwaiqassociation.sa/api/donations/rajhi-callback",
+      responseUrl: "https://www.tuwaiqassociation.sa/api/donations/rajhi-callback",
+    });
+
+    assert.equal(capturedRequest?.url, "https://digitalpayments.alrajhibank.com.sa/pg/payment/tranportal.htm");
+    assert.equal(capturedRequest?.body.includes("test-only-password"), false);
+    assert.equal(result.queried, true);
+    assert.equal(result.successful, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalEnvironment === undefined) delete process.env.RAJHI_ENVIRONMENT;
+    else process.env.RAJHI_ENVIRONMENT = originalEnvironment;
+  }
+});
+
 test("payment result screen trusts persisted status, not a success query parameter", async () => {
   const source = await readFile(new URL("../client/src/pages/PaymentResult.tsx", import.meta.url), "utf8");
   assert.match(source, /if \(!paymentConfirmed\) return;/);
@@ -191,6 +309,8 @@ test("payment result screen trusts persisted status, not a success query paramet
 
 test("Rajhi payment initiation redirects through the provider without a live request", async () => {
   const originalFetch = globalThis.fetch;
+  const originalEnvironment = process.env.RAJHI_ENVIRONMENT;
+  delete process.env.RAJHI_ENVIRONMENT;
   let capturedRequest: { url: string; body: string } | undefined;
   globalThis.fetch = (async (input: any, init?: RequestInit) => {
     capturedRequest = { url: String(input), body: String(init?.body || "") };
@@ -211,10 +331,12 @@ test("Rajhi payment initiation redirects through the provider without a live req
       errorUrl: "https://tuwaiqassociation.sa/api/donations/rajhi-callback",
     });
     assert.equal(payment.redirectUrl, "https://digitalpayments.alrajhibank.com.sa/pg/paymentpage.htm?PaymentID=test-payment-id");
-    assert.equal(capturedRequest?.url, "https://digitalpayments.alrajhibank.com.sa/pg/payment/hosted.htm");
+    assert.equal(capturedRequest?.url, "https://digitalpayments.alrajhibank.com.sa/pg/payment/hosted.htm?param=paymentInit");
     assert.equal(capturedRequest?.body.includes("test-only-password"), false);
   } finally {
     globalThis.fetch = originalFetch;
+    if (originalEnvironment === undefined) delete process.env.RAJHI_ENVIRONMENT;
+    else process.env.RAJHI_ENVIRONMENT = originalEnvironment;
   }
 });
 

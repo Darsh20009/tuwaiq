@@ -8,7 +8,7 @@ type EditorSelection = {
   imageUrl?: string;
   label: string;
   route?: string;
-  entity?: "service" | "campaign" | "slider" | "section";
+  entity?: "service" | "campaign" | "slider" | "section" | "homeStat";
   entityId?: string;
 };
 
@@ -72,6 +72,18 @@ export function PlatformEditorPreviewBridge() {
       const message = event.data;
       if (message?.type !== "platform-editor-preview-update") return;
       const { pageSlug, field, value } = message;
+      if (message.entity === "homeStat") {
+        if (typeof message.entityId !== "string" || typeof value !== "string") return;
+        const stat = document.querySelector<HTMLElement>(
+          `[data-platform-editor-entity="homeStat"][data-platform-editor-id="${CSS.escape(message.entityId)}"]`,
+        );
+        if (!stat) return;
+        const target = stat.querySelector<HTMLElement>(
+          field === "label" ? "[data-platform-editor-stat-label]" : "[data-platform-editor-stat-value]",
+        );
+        if (target) target.textContent = value;
+        return;
+      }
       if (typeof pageSlug !== "string" || typeof value !== "string") return;
       const editable = document.querySelector<HTMLElement>(
         `[data-platform-editor-page="${CSS.escape(pageSlug)}"][data-platform-editor-field="${CSS.escape(String(field))}"]`,

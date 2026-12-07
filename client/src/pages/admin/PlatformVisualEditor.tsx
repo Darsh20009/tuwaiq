@@ -16,6 +16,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { apiRequest } from "@/lib/queryClient";
 import ReactQuill from "react-quill";
 import "react-quill/dist/quill.snow.css";
+import { HOME_STATS, type HomeStat, type HomeStatId } from "@shared/site-appearance";
 
 const contentEditorModules = {
   toolbar: [
@@ -59,7 +60,7 @@ type Selection = {
   imageUrl?: string;
   label: string;
   route?: string;
-  entity?: "service" | "campaign" | "slider" | "section";
+  entity?: "service" | "campaign" | "slider" | "section" | "homeStat";
   entityId?: string;
 };
 
@@ -67,6 +68,18 @@ const EMPTY_FORM: FormState = {
   title: "", titleEn: "", content: "", contentEn: "", imageUrl: "", images: [],
   videoUrl: "", metaDescription: "", metaDescriptionEn: "",
 };
+
+function normalizeHomeStats(value: unknown): HomeStat[] {
+  const configured = Array.isArray(value) ? value : [];
+  return HOME_STATS.map((defaultStat) => {
+    const item = configured.find((candidate: any) => candidate?.id === defaultStat.id);
+    return {
+      id: defaultStat.id,
+      label: typeof item?.label === "string" && item.label.trim() ? item.label : defaultStat.label,
+      value: typeof item?.value === "string" ? item.value : defaultStat.value,
+    };
+  });
+}
 
 const ROUTES: { path: string; label: string; slug?: string }[] = [
   { path: "/", label: "الرئيسية" },
@@ -92,7 +105,7 @@ const ROUTES: { path: string; label: string; slug?: string }[] = [
   { path: "/disclosure", label: "الإفصاح", slug: "disclosure" },
 ];
 
-const MANAGERS: Record<NonNullable<Selection["entity"]>, { href: string; name: string }> = {
+const MANAGERS: Record<Exclude<NonNullable<Selection["entity"]>, "homeStat">, { href: string; name: string }> = {
   service: { href: "/admin/services", name: "إدارة الخدمات" },
   campaign: { href: "/admin/campaigns", name: "إدارة الحملات" },
   slider: { href: "/admin/slider", name: "إدارة الشرائح" },
@@ -128,6 +141,7 @@ export default function PlatformVisualEditor() {
   const [selection, setSelection] = useState<Selection | null>(null);
   const [form, setForm] = useState<FormState>({ ...EMPTY_FORM, images: [] });
   const [activeSlug, setActiveSlug] = useState("home-hero");
+  const [homeStats, setHomeStats] = useState<HomeStat[]>(() => normalizeHomeStats(HOME_STATS));
   const [mediaOpen, setMediaOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [previewSize, setPreviewSize] = useState<"desktop" | "mobile">("desktop");
@@ -169,6 +183,19 @@ export default function PlatformVisualEditor() {
       return Array.isArray(data) ? data : [];
     },
   });
+  const settingsQuery = useQuery<any>({
+    queryKey: ["/api/admin/settings"],
+    queryFn: async () => {
+      const response = await fetch("/api/admin/settings", { credentials: "include" });
+      if (!response.ok) throw new Error("تعذر تحميل إعدادات المنصة");
+      return response.json();
+    },
+    enabled: user?.role === "admin",
+  });
+
+  useEffect(() => {
+    if (settingsQuery.data) setHomeStats(normalizeHomeStats(settingsQuery.data.homeStats));
+  }, [settingsQuery.data]);
 
   const currentRecord = useMemo(
     () => contentQuery.data?.find((item) => item.slug === activeSlug),
@@ -223,9 +250,23 @@ export default function PlatformVisualEditor() {
   }, [activeSlug, contentQuery.data, route]);
 
   useEffect(() => {
-    if (!selection?.pageSlug) return;
     const target = iframeRef.current?.contentWindow;
     if (!target) return;
+    if (selection?.entity === "homeStat" && selection.entityId) {
+      const stat = homeStats.find((item) => item.id === selection.entityId);
+      if (!stat) return;
+      for (const field of ["label", "value"] as const) {
+        target.postMessage({
+          type: "platform-editor-preview-update",
+          entity: "homeStat",
+          entityId: stat.id,
+          field,
+          value: stat[field],
+        }, window.location.origin);
+      }
+      return;
+    }
+    if (!selection?.pageSlug) return;
     for (const [field, value] of Object.entries({
       title: form.title,
       content: form.content,
@@ -238,7 +279,7 @@ export default function PlatformVisualEditor() {
         value,
       }, window.location.origin);
     }
-  }, [form.title, form.content, form.imageUrl, selection]);
+  }, [form.title, form.content, form.imageUrl, homeStats, selection]);
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -262,6 +303,19 @@ export default function PlatformVisualEditor() {
       queryClient.invalidateQueries({ queryKey: ["/api/content", activeSlug] });
       setSaved(true);
       toast({ title: "تم حفظ التغييرات", description: "تم تحديث محتوى الصفحة بنجاح." });
+    },
+    onError: (error: Error) => toast({ title: "تعذر الحفظ", description: error.message || "حاول مرة أخرى.", variant: "destructive" }),
+  });
+  const saveHomeStatsMutation = useMutation({
+    mutationFn: async () => {
+      await apiRequest("PUT", "/api/admin/settings", { homeStats });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/settings"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/settings"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/settings/revisions"] });
+      setSaved(true);
+      toast({ title: "تم حفظ الإحصائيات", description: "تم تحديث إحصائيات الصفحة الرئيسية." });
     },
     onError: (error: Error) => toast({ title: "تعذر الحفظ", description: error.message || "حاول مرة أخرى.", variant: "destructive" }),
   });
@@ -299,10 +353,17 @@ export default function PlatformVisualEditor() {
     }
   };
 
-  const selectedUnsupported = selection?.entity ? MANAGERS[selection.entity] : null;
+  const selectedHomeStat = selection?.entity === "homeStat"
+    ? homeStats.find((item) => item.id === selection.entityId)
+    : undefined;
+  const selectedUnsupported = selection?.entity && selection.entity !== "homeStat" ? MANAGERS[selection.entity] : null;
   const selectedEditable = Boolean(selection && !selection.entity && ["title", "content", "imageUrl"].includes(selection.field || ""));
   const activeRoute = ROUTES.find((item) => item.path === route);
-  const dirty = Boolean(selection?.pageSlug && JSON.stringify(form) !== JSON.stringify(normalizeRecord(currentRecord)));
+  const homeStatsDirty = JSON.stringify(homeStats) !== JSON.stringify(normalizeHomeStats(settingsQuery.data?.homeStats));
+  const dirty = selection?.entity === "homeStat"
+    ? homeStatsDirty
+    : Boolean(selection?.pageSlug && JSON.stringify(form) !== JSON.stringify(normalizeRecord(currentRecord)));
+  const isSaving = saveMutation.isPending || saveHomeStatsMutation.isPending;
 
   if (isAuthLoading) {
     return <div className="flex min-h-[60vh] items-center justify-center text-sm text-muted-foreground" dir="rtl">جارٍ التحقق من الصلاحية…</div>;
@@ -331,18 +392,27 @@ export default function PlatformVisualEditor() {
             <Button
               variant="outline"
               className="flex-1 border-[#cbd9cd] bg-[#fbfcf8] text-[#28523e] sm:flex-none"
-              onClick={() => { setForm(normalizeRecord(currentRecord)); setSaved(false); }}
+              onClick={() => {
+                if (selection?.entity === "homeStat") setHomeStats(normalizeHomeStats(settingsQuery.data?.homeStats));
+                else setForm(normalizeRecord(currentRecord));
+                setSaved(false);
+              }}
               disabled={!dirty}
             >
               <RotateCcw className="h-4 w-4" /> تراجع عن التعديلات
             </Button>
             <Button
               className="flex-1 bg-[#174c38] text-[#fffdf7] hover:bg-[#103d2d] sm:flex-none"
-              onClick={() => saveMutation.mutate()}
-              disabled={!dirty || saveMutation.isPending || !selection?.pageSlug}
+              onClick={() => selection?.entity === "homeStat" ? saveHomeStatsMutation.mutate() : saveMutation.mutate()}
+              disabled={
+                !dirty ||
+                isSaving ||
+                (!selection?.pageSlug && selection?.entity !== "homeStat") ||
+                (selection?.entity === "homeStat" && user?.role !== "admin")
+              }
             >
-              {saveMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : saved ? <Check className="h-4 w-4" /> : <Save className="h-4 w-4" />}
-              {saveMutation.isPending ? "جارٍ الحفظ" : saved ? "تم الحفظ" : "حفظ التغييرات"}
+              {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : saved ? <Check className="h-4 w-4" /> : <Save className="h-4 w-4" />}
+              {isSaving ? "جارٍ الحفظ" : saved ? "تم الحفظ" : "حفظ التغييرات"}
             </Button>
           </div>
         </header>
@@ -419,7 +489,47 @@ export default function PlatformVisualEditor() {
                   {selection && <button type="button" aria-label="إلغاء تحديد العنصر" onClick={() => setSelection(null)} className="rounded-lg p-2 text-[#7c8b7e] hover:bg-[#edf2e9]"><X className="h-4 w-4" /></button>}
                 </div>
 
-                {selectedUnsupported ? (
+                {selectedHomeStat ? (
+                  <div className="space-y-4">
+                    <div className="rounded-xl bg-[#edf3ea] px-3 py-2 text-xs leading-5 text-[#617563]">
+                      عدّل هذه الإحصائية مباشرةً من هنا؛ ستظهر النتيجة في المعاينة قبل الحفظ.
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="home-stat-label">عنوان الإحصائية</Label>
+                      <Input
+                        id="home-stat-label"
+                        value={selectedHomeStat.label}
+                        disabled={user?.role !== "admin"}
+                        onChange={(event) => {
+                          const label = event.target.value;
+                          setHomeStats((current) => current.map((item) => item.id === selectedHomeStat.id ? { ...item, label } : item));
+                          setSaved(false);
+                        }}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="home-stat-value">القيمة المعروضة</Label>
+                      <Input
+                        id="home-stat-value"
+                        value={selectedHomeStat.id === "donations"
+                          ? "تُحسب تلقائياً من التبرعات المؤكدة والإجمالي التاريخي"
+                          : selectedHomeStat.value}
+                        disabled={selectedHomeStat.id === "donations" || user?.role !== "admin"}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          setHomeStats((current) => current.map((item) => item.id === selectedHomeStat.id ? { ...item, value } : item));
+                          setSaved(false);
+                        }}
+                      />
+                    </div>
+                    {selectedHomeStat.id === "donations" && (
+                      <p className="text-xs leading-5 text-[#819084]">قيمة التبرعات لا تُعدّل يدوياً حتى لا تختلف عن السجلات الفعلية.</p>
+                    )}
+                    {user?.role !== "admin" && (
+                      <p className="text-xs leading-5 text-[#819084]">حفظ إحصائيات الموقع متاح لمدير النظام فقط.</p>
+                    )}
+                  </div>
+                ) : selectedUnsupported ? (
                   <div className="rounded-xl border border-[#e7dcc0] bg-[#fbf7ec] p-4">
                     <p className="text-sm leading-6 text-[#6f6448]">هذا العنصر يُدار من شاشة مخصصة، للحفاظ على إعداداته وربطه الصحيح.</p>
                     <a href={selectedUnsupported.href} className="mt-3 inline-flex items-center gap-2 text-sm font-bold text-[#345c3c] underline decoration-[#c9b36e] underline-offset-4">

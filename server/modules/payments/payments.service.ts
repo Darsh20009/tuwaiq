@@ -1,7 +1,12 @@
 import mongoose from "mongoose";
 import { PaymentModel, IPayment } from "../../models/Payment.model";
 import { DonationModel } from "../../models/Donation.model";
-import { initiateRajhiPayment, verifyRajhiCallback, inquireRajhiPayment } from "../../rajhi";
+import {
+  initiateRajhiPayment,
+  inquireRajhiPayment,
+  resolveRajhiCredentials,
+  verifyRajhiCallback,
+} from "../../rajhi";
 import { updateDonationStatus, createDonation, getDonationById } from "../donations/donations.service";
 import { sendEmail } from "../../mail";
 import { ValidationError } from "../../core/errors";
@@ -30,13 +35,12 @@ export async function initiateRajhi(params: {
   campaignId?: string;
 }): Promise<{ redirectUrl: string; donationId: string }> {
   const siteSettings = await getSiteSettings();
-  const tranportalId       = siteSettings.rajhiTranportalId       || process.env.RAJHI_TRANPORTAL_ID;
-  const tranportalPassword = siteSettings.rajhiTranportalPassword || process.env.RAJHI_TRANPORTAL_PASSWORD;
-  const resourceKey        = siteSettings.rajhiResourceKey        || process.env.RAJHI_RESOURCE_KEY;
+  const credentialResolution = resolveRajhiCredentials(siteSettings);
 
-  if (!tranportalId || !tranportalPassword || !resourceKey) {
+  if (!credentialResolution.configured || !credentialResolution.credentials) {
     throw new ValidationError("إعدادات بوابة الراجحي غير مكتملة");
   }
+  const { tranportalId, tranportalPassword, resourceKey } = credentialResolution.credentials;
 
   const donation = await createDonation({
     amount: params.amount,
@@ -87,8 +91,9 @@ export async function initiateRajhi(params: {
 
 export async function handleRajhiCallback(body: any): Promise<string | false> {
   const siteSettings = await getSiteSettings();
-  const resourceKey = siteSettings.rajhiResourceKey || process.env.RAJHI_RESOURCE_KEY;
-  if (!resourceKey) return false;
+  const credentialResolution = resolveRajhiCredentials(siteSettings);
+  if (!credentialResolution.configured || !credentialResolution.credentials) return false;
+  const { tranportalId, tranportalPassword, resourceKey } = credentialResolution.credentials;
 
   const result = verifyRajhiCallback(body, resourceKey);
   const orderId = result.orderId
@@ -105,28 +110,21 @@ export async function handleRajhiCallback(body: any): Promise<string | false> {
   // via direct inquiry (action 8) before marking a donation as failed.
   if (!result.successful) {
     try {
-      const tranportalId       = siteSettings.rajhiTranportalId       || process.env.RAJHI_TRANPORTAL_ID || "";
-      const tranportalPassword = siteSettings.rajhiTranportalPassword || process.env.RAJHI_TRANPORTAL_PASSWORD || "";
       const baseUrl = getPublicBaseUrl(process.env.BASE_URL);
       const cbUrl   = `${baseUrl}/api/donations/rajhi-callback`;
-      if (tranportalId && tranportalPassword && resourceKey) {
-        const donationForInq = await getDonationById(orderId);
-        const rajhiRef = (donationForInq as any)?.rajhiRef;
-        const inq = await inquireRajhiPayment({
-          tranportalId, tranportalPassword, resourceKey, orderId,
-          paymentId: rajhiRef && rajhiRef !== orderId ? rajhiRef : undefined,
-          errorUrl: cbUrl, responseUrl: cbUrl,
-        });
-        console.warn("[payments.service] Inquiry for", orderId, "→", inq.queried, inq.successful, inq.result);
-        if (inq.queried) {
-          finalSuccessful = inq.successful;
-        } else {
-          // Could not reach Rajhi — leave as pending, never mark failed
-          console.warn("[payments.service] Rajhi callback unverified for", orderId, "— leaving pending");
-          return false;
-        }
+      const donationForInq = await getDonationById(orderId);
+      const rajhiRef = (donationForInq as any)?.rajhiRef;
+      const inq = await inquireRajhiPayment({
+        tranportalId, tranportalPassword, resourceKey, orderId,
+        paymentId: rajhiRef && rajhiRef !== orderId ? rajhiRef : undefined,
+        errorUrl: cbUrl, responseUrl: cbUrl,
+      });
+      console.warn("[payments.service] Inquiry for", orderId, "→", inq.queried, inq.successful, inq.result);
+      if (inq.queried) {
+        finalSuccessful = inq.successful;
       } else {
-        console.warn("[payments.service] Missing credentials for inquiry — leaving pending");
+        // Could not reach Rajhi — leave as pending, never mark failed
+        console.warn("[payments.service] Rajhi callback unverified for", orderId, "— leaving pending");
         return false;
       }
     } catch (e) {

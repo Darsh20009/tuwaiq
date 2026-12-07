@@ -18,6 +18,7 @@ const PUBLIC_SETTING_KEYS = [
   "brandPrimaryColor",
   "brandAccentColor",
   "homeSections",
+  "homeStats",
   "bankName",
   "bankAccountName",
   "bankIban",

@@ -187,7 +187,13 @@ were previously written in this document or pushed to Git must be rotated with
 the payment provider; removing them from the latest version does not erase Git
 history.
 
-Fallback to env vars: `RAJHI_TRANPORTAL_ID`, `RAJHI_TRANPORTAL_PASSWORD`, `RAJHI_RESOURCE_KEY`
+For production, configure `RAJHI_TRANPORTAL_ID`, `RAJHI_TRANPORTAL_PASSWORD`,
+and `RAJHI_RESOURCE_KEY` together in Vercel. A complete environment set takes
+priority over admin-database values; if any environment value is present but
+the set is incomplete, payment fails closed instead of mixing sources. Admin
+settings are a fallback only when no Rajhi environment values are configured.
+
+Production credential priority: complete Vercel environment set first; admin settings only when no Rajhi environment values are configured.
 Production callback URL: `https://www.tuwaiqassociation.sa/api/donations/rajhi-callback`
 Set `APP_URL=https://www.tuwaiqassociation.sa` in production env vars.
 
@@ -200,7 +206,7 @@ Al Rajhi gateway page → Neoleap POSTs to /api/donations/rajhi-callback → ver
 - `SMTP2GO_API_KEY` — Email API key (primary)
 - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` — SMTP fallback
 - `APP_URL` — Base URL for links (production: https://www.tuwaiqassociation.sa)
-- `RAJHI_TRANPORTAL_ID`, `RAJHI_TRANPORTAL_PASSWORD`, `RAJHI_RESOURCE_KEY` — gateway fallback secrets; configure in Vercel Secrets for production
+- `RAJHI_TRANPORTAL_ID`, `RAJHI_TRANPORTAL_PASSWORD`, `RAJHI_RESOURCE_KEY` — production gateway secrets; configure all three together in Vercel
 
 ## File Structure
 ```

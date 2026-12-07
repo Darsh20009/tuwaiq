@@ -418,10 +418,11 @@ export async function initializeApplication() {
   async function autoRecoverPendingRajhi() {
     try {
       const s = await db.collection("settings").findOne({}) as any;
-      const tId  = s?.rajhiTranportalId       || process.env.RAJHI_TRANPORTAL_ID || "";
-      const tPwd = s?.rajhiTranportalPassword || process.env.RAJHI_TRANPORTAL_PASSWORD || "";
-      const rKey = s?.rajhiResourceKey        || process.env.RAJHI_RESOURCE_KEY || "";
-      if (!tId || !tPwd || !rKey) return;
+      const { inquireRajhiPayment, resolveRajhiCredentials } = await import("./rajhi");
+      const credentialResolution = resolveRajhiCredentials(s);
+      if (!credentialResolution.configured || !credentialResolution.credentials) return;
+      const { tranportalId: tId, tranportalPassword: tPwd, resourceKey: rKey } =
+        credentialResolution.credentials;
 
       const eightMinutesAgo = new Date(Date.now() - 8 * 60 * 1000);
       const stuckDonations = await db.collection("donations").find({
@@ -434,7 +435,6 @@ export async function initializeApplication() {
       if (stuckDonations.length === 0) return;
       log(`[Auto-Recovery] Checking ${stuckDonations.length} stuck Rajhi donations...`);
 
-      const { inquireRajhiPayment } = await import("./rajhi");
       const { updateDonationStatus } = await import("./modules/donations/donations.service");
       const baseUrl = getPublicBaseUrl(process.env.BASE_URL);
       const cbUrl = `${baseUrl}/api/donations/rajhi-callback`;
