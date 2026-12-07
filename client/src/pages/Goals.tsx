@@ -89,7 +89,12 @@ export default function Goals() {
                 <Target className="w-10 h-10 text-white" />
               </div>
               <p className="text-amber-200 text-sm font-bold uppercase tracking-widest mb-3">جمعية طويق للخدمات الإنسانية</p>
-              <h1 className="text-4xl md:text-5xl font-black text-white mb-4 leading-tight">
+              <h1
+                className="text-4xl md:text-5xl font-black text-white mb-4 leading-tight"
+                data-platform-editor-page="goals"
+                data-platform-editor-field="title"
+                data-platform-editor-label="عنوان صفحة الأهداف"
+              >
                 {content?.title || "أهداف الجمعية"}
               </h1>
               <div className="w-24 h-1 mx-auto rounded-full" style={{ background: "hsl(152 42% 50%)" }} />
@@ -121,8 +126,12 @@ export default function Goals() {
                 <div className="absolute top-4 right-6 opacity-20">
                   <Quote className="w-12 h-12" style={{ color: "hsl(28 44% 50%)" }} />
                 </div>
-                <div className="prose prose-lg max-w-none text-right [&_h1]:font-black [&_h1]:text-3xl [&_h1]:mb-4 [&_h2]:font-bold [&_h2]:text-2xl [&_h2]:mb-3 [&_h2]:mt-8 [&_h2]:border-r-4 [&_h2]:pr-4 [&_p]:leading-9 [&_p]:text-gray-700 [&_ul]:list-none [&_ul]:space-y-3 [&_li]:flex [&_li]:items-start [&_li]:gap-3"
+                <div
+                  className="prose prose-lg max-w-none text-right [&_h1]:font-black [&_h1]:text-3xl [&_h1]:mb-4 [&_h2]:font-bold [&_h2]:text-2xl [&_h2]:mb-3 [&_h2]:mt-8 [&_h2]:border-r-4 [&_h2]:pr-4 [&_p]:leading-9 [&_p]:text-gray-700 [&_ul]:list-none [&_ul]:space-y-3 [&_li]:flex [&_li]:items-start [&_li]:gap-3"
                   style={{ "--tw-prose-headings": "hsl(28 44% 38%)" } as React.CSSProperties}
+                  data-platform-editor-page="goals"
+                  data-platform-editor-field="content"
+                  data-platform-editor-label="محتوى صفحة الأهداف"
                   dangerouslySetInnerHTML={{ __html: content.content }}
                 />
               </div>

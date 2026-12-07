@@ -43,7 +43,12 @@ export default function Vision() {
                 <Eye className="w-10 h-10 text-white" />
               </div>
               <p className="text-emerald-200 text-sm font-bold uppercase tracking-widest mb-3">جمعية طويق للخدمات الإنسانية</p>
-              <h1 className="text-4xl md:text-5xl font-black text-white mb-4 leading-tight">
+              <h1
+                className="text-4xl md:text-5xl font-black text-white mb-4 leading-tight"
+                data-platform-editor-page="vision"
+                data-platform-editor-field="title"
+                data-platform-editor-label="عنوان صفحة الرؤية"
+              >
                 {content?.title || "الرؤية والرسالة"}
               </h1>
               <div className="w-24 h-1 mx-auto rounded-full" style={{ background: "hsl(28 44% 59%)" }} />
@@ -76,14 +81,23 @@ export default function Vision() {
                 <div className="absolute top-4 right-6 opacity-20">
                   <Quote className="w-12 h-12" style={{ color: "hsl(152 42% 28%)" }} />
                 </div>
-                <div className="prose prose-lg max-w-none text-right [&_h1]:font-black [&_h1]:text-3xl [&_h1]:mb-4 [&_h2]:font-bold [&_h2]:text-2xl [&_h2]:mb-3 [&_h2]:mt-8 [&_h2]:border-r-4 [&_h2]:border-emerald-500 [&_h2]:pr-4 [&_p]:leading-9 [&_p]:text-gray-700 [&_ul]:list-none [&_ul]:space-y-3 [&_ul]:pr-0 [&_li]:flex [&_li]:items-start [&_li]:gap-3 [&_ol]:list-decimal [&_ol]:pr-6"
+                <div
+                  className="prose prose-lg max-w-none text-right [&_h1]:font-black [&_h1]:text-3xl [&_h1]:mb-4 [&_h2]:font-bold [&_h2]:text-2xl [&_h2]:mb-3 [&_h2]:mt-8 [&_h2]:border-r-4 [&_h2]:border-emerald-500 [&_h2]:pr-4 [&_p]:leading-9 [&_p]:text-gray-700 [&_ul]:list-none [&_ul]:space-y-3 [&_ul]:pr-0 [&_li]:flex [&_li]:items-start [&_li]:gap-3 [&_ol]:list-decimal [&_ol]:pr-6"
+                  data-platform-editor-page="vision"
+                  data-platform-editor-field="content"
+                  data-platform-editor-label="محتوى صفحة الرؤية"
                   dangerouslySetInnerHTML={{ __html: content.content }}
                 />
               </div>
             </motion.div>
           ) : (
             /* ── Static Fallback Layout ── */
-            <div className="space-y-8">
+            <div
+              className="space-y-8"
+              data-platform-editor-page="vision"
+              data-platform-editor-field="content"
+              data-platform-editor-label="محتوى صفحة الرؤية"
+            >
               {/* Vision Card */}
               <motion.div
                 initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }}

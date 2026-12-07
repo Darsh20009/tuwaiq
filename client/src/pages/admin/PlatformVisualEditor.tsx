@@ -90,7 +90,7 @@ const ROUTES: { path: string; label: string; slug?: string }[] = [
   { path: "/vision", label: "الرؤية والرسالة", slug: "vision" },
   { path: "/founders", label: "المؤسسون", slug: "founders" },
   { path: "/board", label: "مجلس الإدارة", slug: "board" },
-  { path: "/assembly", label: "الجمعية العمومية", slug: "assembly" },
+  { path: "/general-assembly", label: "الجمعية العمومية", slug: "assembly" },
   { path: "/programs", label: "البرامج", slug: "programs" },
   { path: "/newsletters", label: "النشرات", slug: "newsletters" },
   { path: "/beneficiaries", label: "خدمات المستفيدين", slug: "beneficiaries" },
@@ -322,9 +322,20 @@ export default function PlatformVisualEditor() {
 
   const changeRoute = (nextRoute: string) => {
     setRoute(nextRoute);
-    setSelection(null);
     const page = ROUTES.find((item) => item.path === nextRoute);
-    if (page?.slug && contentQuery.data?.some((item) => item.slug === page.slug)) setActiveSlug(page.slug);
+    if (page?.slug) {
+      const record = contentQuery.data?.find((item) => item.slug === page.slug);
+      setActiveSlug(page.slug);
+      if (record) {
+        setForm(normalizeRecord(record));
+        setSelection({ pageSlug: page.slug, field: "content", label: "محتوى الصفحة" });
+      } else {
+        setForm({ ...EMPTY_FORM, images: [] });
+        setSelection(null);
+      }
+    } else {
+      setSelection(null);
+    }
   };
 
   const uploadImage = async (file?: File) => {
@@ -591,7 +602,7 @@ export default function PlatformVisualEditor() {
                       <ChevronDown className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-[#849187]" />
                     </div>
                   </div>
-                  {!currentRecord && !contentQuery.isLoading && <p className="rounded-lg bg-[#fbf5e8] p-3 text-xs leading-5 text-[#7b6841]">لا يوجد سجل محتوى لهذه الصفحة حالياً؛ لا يمكن حفظها حتى يتوفر سجل في المحتوى.</p>}
+                  {!currentRecord && !contentQuery.isLoading && <p className="rounded-lg bg-[#fbf5e8] p-3 text-xs leading-5 text-[#7b6841]">لا يوجد سجل محفوظ لهذه الصفحة بعد؛ سيُنشأ عند حفظ المحتوى المحدد.</p>}
                   {dirty && <p className="text-xs font-semibold text-[#9b7834]">لديك تغييرات غير محفوظة</p>}
                   {saved && <p className="text-xs font-semibold text-[#3e7853]">تم حفظ آخر التغييرات.</p>}
                 </div>

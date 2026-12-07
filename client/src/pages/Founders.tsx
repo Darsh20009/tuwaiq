@@ -30,7 +30,12 @@ export default function Founders() {
                 <Users className="w-10 h-10 text-white" />
               </div>
               <p className="text-blue-200 text-sm font-bold uppercase tracking-widest mb-3">جمعية طويق للخدمات الإنسانية</p>
-              <h1 className="text-4xl md:text-5xl font-black text-white mb-4 leading-tight">
+              <h1
+                className="text-4xl md:text-5xl font-black text-white mb-4 leading-tight"
+                data-platform-editor-page="founders"
+                data-platform-editor-field="title"
+                data-platform-editor-label="عنوان صفحة المؤسسين"
+              >
                 {content?.title || "الأعضاء المؤسسون"}
               </h1>
               <p className="text-white/70 max-w-2xl mx-auto text-base leading-relaxed">
@@ -89,12 +94,21 @@ export default function Founders() {
                 </div>
                 <div
                   className="p-8 [&_h1]:font-black [&_h1]:text-2xl [&_h1]:mb-6 [&_h1]:text-gray-800 [&_h2]:font-bold [&_h2]:text-xl [&_h2]:mb-4 [&_h2]:mt-8 [&_h2]:border-r-4 [&_h2]:border-emerald-500 [&_h2]:pr-4 [&_h2]:text-gray-700 [&_p]:leading-9 [&_p]:text-gray-700 [&_p]:text-base [&_ul]:list-none [&_ul]:space-y-3 [&_ul]:pr-0 [&_li]:flex [&_li]:items-center [&_li]:gap-3 [&_li]:py-3 [&_li]:border-b [&_li]:border-gray-100 [&_li]:text-gray-700 [&_li]:font-medium [&_li]:text-base [&_ol]:list-none [&_ol]:space-y-3 [&_ol]:pr-0"
+                  data-platform-editor-page="founders"
+                  data-platform-editor-field="content"
+                  data-platform-editor-label="محتوى صفحة المؤسسين"
                   dangerouslySetInnerHTML={{ __html: content.content }}
                 />
               </div>
             </motion.div>
           ) : (
-            <div className="text-center py-16 rounded-2xl bg-white" style={{ border: "1px solid hsl(35 15% 88%)" }}>
+            <div
+              className="text-center py-16 rounded-2xl bg-white"
+              style={{ border: "1px solid hsl(35 15% 88%)" }}
+              data-platform-editor-page="founders"
+              data-platform-editor-field="content"
+              data-platform-editor-label="محتوى صفحة المؤسسين"
+            >
               <Users className="w-16 h-16 mx-auto mb-4" style={{ color: "hsl(152 42% 70%)" }} />
               <p className="text-muted-foreground text-lg">سيتم إضافة قائمة الأعضاء المؤسسين قريباً</p>
               <p className="text-sm text-muted-foreground mt-1">يمكن للمشرف إضافة المحتوى من لوحة التحكم</p>
