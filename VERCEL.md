@@ -36,6 +36,7 @@ environment. Replit Secrets are not automatically copied to Vercel.
 | `JWT_SECRET` | Required for the existing token-based authentication and privileged recurring-donation processing endpoint. |
 | `APP_URL`, `BASE_URL` | Canonical public domain for links, SEO and callbacks: `https://www.tuwaiqassociation.sa`. The apex redirects to `www`. |
 | `RAJHI_ENVIRONMENT` | Optional gateway environment: `live` (default) or `test`. Use `test` only with the bank's test credentials and a reachable, non-production callback deployment. |
+| `RAJHI_TRANPORTAL_ID`, `RAJHI_TRANPORTAL_PASSWORD`, `RAJHI_RESOURCE_KEY` | Complete Al Rajhi credential set for the selected environment. In Vercel, this set takes priority over values saved in admin settings. |
 | `CRON_SECRET` | Strong secret used to authorize scheduled requests with `Authorization: Bearer …`. |
 | `ENABLE_PAYMENT_JOBS` | Set to `true` **only** in Production after deliberately configuring and testing the payment and email services. Otherwise scheduled requests return 503 without processing donations. |
 
@@ -46,6 +47,11 @@ secret environment settings, not source code. Register
 `https://www.tuwaiqassociation.sa/api/auth/apple/callback` with Apple. Use the
 same canonical host for `BASE_URL` and `APP_URL`. MongoDB must allow connections
 from the Vercel environment. Payment providers may require approved outbound IPs.
+
+For Rajhi payments, configure all three `RAJHI_*` variables together. If any of
+them is set, the app uses the environment set exclusively and reports missing
+fields instead of mixing it with admin-database credentials. Admin settings are
+used only when none of the Rajhi environment variables is set.
 
 Do not use live gateway/email credentials to test Preview deployments. The
 Replit development preview is private and must not be used for a real payment

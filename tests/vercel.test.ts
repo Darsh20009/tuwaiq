@@ -19,6 +19,7 @@ import {
   getRajhiGatewayEndpoints,
   initiateRajhiPayment,
   inquireRajhiPayment,
+  resolveRajhiCredentials,
   verifyRajhiCallback,
 } from "../server/rajhi";
 import {
@@ -200,6 +201,70 @@ test("Rajhi inquiry uses the action 8 tranportal endpoint for each environment",
     inquiryUrl: "https://securepayments.alrajhibank.com.sa/pg/payment/tranportal.htm",
     paymentPageUrl: "https://securepayments.alrajhibank.com.sa/pg/paymentpage.htm",
   });
+});
+
+test("Rajhi credentials prefer a complete environment set over admin settings", () => {
+  const result = resolveRajhiCredentials({
+    rajhiTranportalId: "old-admin-id",
+    rajhiTranportalPassword: "old-admin-password",
+    rajhiResourceKey: "old-admin-resource-key",
+  }, {
+    RAJHI_TRANPORTAL_ID: "  live-env-id  ",
+    RAJHI_TRANPORTAL_PASSWORD: "live-env-password",
+    RAJHI_RESOURCE_KEY: "live-env-resource-key",
+  });
+
+  assert.equal(result.configured, true);
+  assert.equal(result.source, "environment");
+  assert.deepEqual(result.credentials, {
+    tranportalId: "live-env-id",
+    tranportalPassword: "live-env-password",
+    resourceKey: "live-env-resource-key",
+  });
+});
+
+test("partial Rajhi environment settings do not mix with admin credentials", () => {
+  const result = resolveRajhiCredentials({
+    rajhiTranportalId: "admin-id",
+    rajhiTranportalPassword: "admin-password",
+    rajhiResourceKey: "admin-resource-key",
+  }, {
+    RAJHI_TRANPORTAL_ID: "env-id",
+    RAJHI_TRANPORTAL_PASSWORD: "",
+  });
+
+  assert.equal(result.configured, false);
+  assert.equal(result.source, "environment");
+  assert.equal(result.credentials, undefined);
+  assert.deepEqual(result.missingFields, ["Tranportal password", "resource key"]);
+});
+
+test("Rajhi credentials fall back to a complete admin set only when env is empty", () => {
+  const result = resolveRajhiCredentials({
+    rajhiTranportalId: " admin-id ",
+    rajhiTranportalPassword: "admin-password",
+    rajhiResourceKey: "admin-resource-key",
+  }, {});
+
+  assert.equal(result.configured, true);
+  assert.equal(result.source, "admin_settings");
+  assert.equal(result.credentials?.tranportalId, "admin-id");
+});
+
+test("Rajhi admin diagnostic never submits a payment or renders credential values", async () => {
+  const source = await readFile(
+    new URL("../server/modules/donations/donations.controller.ts", import.meta.url),
+    "utf8",
+  );
+  const start = source.indexOf("export async function rajhiDebug");
+  const end = source.indexOf("export async function serveRajhiPaymentPage", start);
+  assert.notEqual(start, -1);
+  assert.notEqual(end, -1);
+  const diagnostic = source.slice(start, end);
+
+  assert.doesNotMatch(diagnostic, /\bfetch\s*\(/);
+  assert.doesNotMatch(diagnostic, /tranportalPassword|resourceKey/);
+  assert.match(diagnostic, /gatewayRequestSent:\s*false/);
 });
 
 test("Rajhi action 8 inquiry posts to the live tranportal endpoint without exposing credentials", async () => {

@@ -51,7 +51,7 @@ import path from "path";
 import fs from "fs";
 import { sendEmail, emailTemplates, setMailDb } from "./mail";
 import { generateCertificatePDF, generateInvoicePDF } from "./pdf";
-import { initiateRajhiPayment, verifyRajhiCallback } from "./rajhi";
+import { initiateRajhiPayment, resolveRajhiCredentials, verifyRajhiCallback } from "./rajhi";
 import { updateDonationStatus as confirmDonationStatus, validateDonationTarget } from "./modules/donations/donations.service";
 import { fireNotifyAdmins } from "./core/notifications";
 import {
@@ -704,11 +704,9 @@ export async function registerRoutes(
       const gateway = requestedGateway;
 
       // --- Al Rajhi (Neoleap SecurePayments gateway) ---
-      const tranportalId       = siteSettings?.rajhiTranportalId       || process.env.RAJHI_TRANPORTAL_ID;
-      const tranportalPassword = siteSettings?.rajhiTranportalPassword || process.env.RAJHI_TRANPORTAL_PASSWORD;
-      const resourceKey        = siteSettings?.rajhiResourceKey        || process.env.RAJHI_RESOURCE_KEY;
+      const credentialResolution = resolveRajhiCredentials(siteSettings as Record<string, unknown> | null);
 
-      if (!tranportalId || !tranportalPassword || !resourceKey) {
+      if (!credentialResolution.configured || !credentialResolution.credentials) {
         await storage.updateDonationStatus(geideaRef, "failed");
         return res.status(503).json({
           success: false,
@@ -716,6 +714,7 @@ export async function registerRoutes(
           message: "الدفع الإلكتروني غير متاح حالياً. يرجى المحاولة لاحقاً.",
         });
       }
+      const { tranportalId, tranportalPassword, resourceKey } = credentialResolution.credentials;
 
       const approvalUrl = `${appUrl}/api/donations/rajhi-callback`;
       const errorUrl    = `${appUrl}/api/donations/rajhi-callback`;

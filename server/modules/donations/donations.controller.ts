@@ -1,10 +1,14 @@
-import crypto from "crypto";
 import { Request, Response } from "express";
 import * as donationsService from "./donations.service";
 import { initiateRajhi, initiateBankTransfer } from "../payments/payments.service";
 import { handleError } from "../../core/errors";
 import { db } from "../../db";
-import { verifyRajhiCallback, aesEncryptVariant, inquireRajhiPayment } from "../../rajhi";
+import {
+  getRajhiGatewayEndpoints,
+  inquireRajhiPayment,
+  resolveRajhiCredentials,
+  verifyRajhiCallback,
+} from "../../rajhi";
 import { DonationModel } from "../../models/Donation.model";
 import { PaymentModel } from "../../models/Payment.model";
 import { getPublicBaseUrl } from "../../core/publicUrl";
@@ -266,155 +270,27 @@ export async function getDeletedDonations(req: Request, res: Response): Promise<
   }
 }
 
-export async function rajhiDebug(req: Request, res: Response): Promise<void> {
+export async function rajhiDebug(_req: Request, res: Response): Promise<void> {
   try {
     const siteSettings = await db.collection("settings").findOne({});
-    const s = siteSettings as any;
-    const tranportalId       = s?.rajhiTranportalId       || process.env.RAJHI_TRANPORTAL_ID || "";
-    const tranportalPassword = s?.rajhiTranportalPassword || process.env.RAJHI_TRANPORTAL_PASSWORD || "";
-    const resourceKey        = s?.rajhiResourceKey        || process.env.RAJHI_RESOURCE_KEY || "";
+    const credentialResolution = resolveRajhiCredentials(siteSettings as Record<string, unknown> | null);
     const baseUrl = getPublicBaseUrl(process.env.BASE_URL);
     const callbackUrl = `${baseUrl}/api/donations/rajhi-callback`;
-    const GATEWAY_API_URL = "https://digitalpayments.alrajhibank.com.sa/pg/payment/hosted.htm";
-    const testOrderId = "DEBUG-TEST-001";
+    const endpoints = getRajhiGatewayEndpoints();
 
-    // Build the JSON plaintext (new confirmed format)
-    const plaintext = JSON.stringify([{
-      id: tranportalId,
-      password: tranportalPassword,
-      action: "1",
-      currencyCode: "682",
-      errorURL: callbackUrl,
-      responseURL: callbackUrl,
-      trackId: testOrderId,
-      amt: "1.00",
-    }]);
-
-    // Encrypt with AES-256 (confirmed by Neoleap support)
-    const trandata = aesEncryptVariant(plaintext, resourceKey, "aes-256-cbc");
-    const requestBody = JSON.stringify([{
-      id: tranportalId,
-      trandata,
-      errorURL: callbackUrl,
-      responseURL: callbackUrl,
-    }]);
-
-    // Make the real API call to the gateway
-    let gatewayStatus = 0;
-    let gatewayBody = "";
-    let apiError = "";
-    try {
-      const gatewayRes = await fetch(GATEWAY_API_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Accept": "application/json" },
-        body: requestBody,
-      });
-      gatewayStatus = gatewayRes.status;
-      gatewayBody = await gatewayRes.text();
-    } catch (e: any) {
-      apiError = e.message;
-    }
-
-    // Parse result
-    let paymentId = "";
-    let paymentUrl = "";
-    let parseError = "";
-    try {
-      const parsed = JSON.parse(gatewayBody);
-      const first = parsed[0];
-      if (first?.status === "1" && first?.result) {
-        const raw: string = first.result;
-        // Format: "<NUMERIC_PAYMENT_ID>:<BaseURL>" e.g. "700202608940724314:https://...paymentpage.htm"
-        const firstColon = raw.indexOf(":");
-        if (raw.startsWith("http")) {
-          paymentUrl = raw;
-          try { paymentId = new URL(raw).searchParams.get("PaymentID") || "unknown"; } catch { paymentId = "unknown"; }
-        } else if (firstColon >= 0) {
-          paymentId = raw.substring(0, firstColon).trim();
-          const baseUrl = raw.substring(firstColon + 1).trim();
-          paymentUrl = `${baseUrl}?PaymentID=${paymentId}`;
-        } else {
-          paymentId = raw.trim();
-          paymentUrl = `https://digitalpayments.alrajhibank.com.sa/pg/paymentpage.htm?PaymentID=${paymentId}`;
-        }
-      } else {
-        parseError = JSON.stringify(first);
-      }
-    } catch {
-      parseError = "استجابة غير JSON";
-    }
-
-    const statusColor = paymentId ? "#d4edda" : "#f8d7da";
-    const statusText  = paymentId
-      ? `✅ نجح! PaymentID: <b>${paymentId}</b> — <a href="${paymentUrl}" target="_blank">افتح صفحة الدفع</a>`
-      : `❌ فشل — HTTP ${gatewayStatus} | ${parseError || apiError || gatewayBody.slice(0, 200)}`;
-
-    // ── Manual decrypt tool ────────────────────────────────────────────────────
-    const AES_IV_DBG = "PGKEYENCDECIVSPC";
-    let decryptHtml = "";
-    const decryptInput = typeof req.query.decrypt === "string" ? req.query.decrypt.trim() : "";
-    if (decryptInput) {
-      const decAttempts: Array<{ label: string; fn: () => string }> = [
-        { label: "AES-256/HEX", fn: () => {
-          const k = Buffer.from(resourceKey, "utf8").subarray(0, 32);
-          const d = crypto.createDecipheriv("aes-256-cbc", k, Buffer.from(AES_IV_DBG, "utf8"));
-          return Buffer.concat([d.update(Buffer.from(decryptInput, "hex")), d.final()]).toString("utf8");
-        }},
-        { label: "AES-256/BASE64", fn: () => {
-          const k = Buffer.from(resourceKey, "utf8").subarray(0, 32);
-          const d = crypto.createDecipheriv("aes-256-cbc", k, Buffer.from(AES_IV_DBG, "utf8"));
-          return Buffer.concat([d.update(Buffer.from(decryptInput, "base64")), d.final()]).toString("utf8");
-        }},
-        { label: "AES-192/HEX", fn: () => {
-          const k = Buffer.from(resourceKey, "utf8").subarray(0, 24);
-          const d = crypto.createDecipheriv("aes-192-cbc", k, Buffer.from(AES_IV_DBG, "utf8"));
-          return Buffer.concat([d.update(Buffer.from(decryptInput, "hex")), d.final()]).toString("utf8");
-        }},
-      ];
-      const decResults: string[] = [];
-      for (const a of decAttempts) {
-        try {
-          const plaintext = a.fn();
-          decResults.push(`<div style="background:#d4edda;padding:10px;border-radius:6px;margin:6px 0"><b>✅ ${a.label} — نجح!</b><pre style="margin:6px 0;font-size:12px;overflow:auto;white-space:pre-wrap">${plaintext.replace(/</g,"&lt;")}</pre></div>`);
-          break;
-        } catch (e: any) {
-          decResults.push(`<div style="background:#f8d7da;padding:6px 10px;border-radius:6px;margin:4px 0;font-size:12px">❌ ${a.label}: ${e.message}</div>`);
-        }
-      }
-      decryptHtml = decResults.join("");
-    }
-
-    const html = `<!DOCTYPE html>
-<html dir="rtl" lang="ar">
-<head><meta charset="UTF-8"><title>Rajhi Debug</title></head>
-<body style="font-family:sans-serif;max-width:900px;margin:auto;padding:24px">
-  <h1>تشخيص بوابة الراجحي — JSON API</h1>
-  <p><b>TranPortal ID:</b> <code>${tranportalId || "⚠️ غير محدد"}</code></p>
-  <p><b>Resource Key:</b> <code>${resourceKey ? resourceKey.slice(0, 8) + "..." + resourceKey.slice(-4) : "⚠️ غير محدد"}</code> (${resourceKey.length} حرف)</p>
-  <p><b>Callback URL:</b> <code>${callbackUrl}</code></p>
-  <hr>
-  <h2>الطلب المُرسَل (JSON POST → gateway)</h2>
-  <pre style="background:#f4f4f4;padding:12px;border-radius:6px;overflow:auto;font-size:12px">${JSON.stringify(JSON.parse(requestBody), null, 2).replace(/("trandata":\s*")([^"]{40})([^"]+)(")/g, '$1$2...$4')}</pre>
-  <p><b>النص الأصلي قبل التشفير:</b></p>
-  <pre style="background:#f4f4f4;padding:12px;border-radius:6px;font-size:12px">${plaintext}</pre>
-  <h2>استجابة البوابة</h2>
-  <div style="background:${statusColor};padding:14px;border-radius:6px;margin:12px 0">${statusText}</div>
-  <p><b>HTTP Status:</b> ${gatewayStatus} &nbsp;|&nbsp; <b>Body كامل:</b></p>
-  <pre style="background:#f4f4f4;padding:12px;border-radius:6px;font-size:12px;overflow:auto">${gatewayBody || apiError || "(فارغ)"}</pre>
-  <hr>
-  <h2>🔓 أداة فك التشفير اليدوي</h2>
-  <p style="font-size:13px">الصق قيمة <code>trandata</code> من سجلات الـ callback لاختبار فك التشفير:</p>
-  <form method="GET" action="/api/donations/rajhi-debug" style="margin-bottom:16px">
-    <textarea name="decrypt" placeholder="الصق قيمة trandata هنا..." style="width:100%;height:80px;font-family:monospace;font-size:11px;padding:8px;border:1px solid #ccc;border-radius:6px">${req.query.decrypt || ""}</textarea>
-    <button type="submit" style="margin-top:8px;padding:8px 20px;background:#0d6efd;color:white;border:none;border-radius:6px;cursor:pointer">جرّب فك التشفير</button>
-  </form>
-  ${decryptHtml}
-  <hr>
-  <p style="color:gray;font-size:11px">هذه الصفحة للإدارة فقط — تُجري اتصالاً حقيقياً بالبوابة.</p>
-</body></html>`;
-
-    res.setHeader("Content-Type", "text/html; charset=utf-8");
-    res.send(html);
+    res.status(credentialResolution.configured ? 200 : 503).json({
+      configured: credentialResolution.configured,
+      credentialSource: credentialResolution.source,
+      missingFields: credentialResolution.missingFields,
+      environment: process.env.RAJHI_ENVIRONMENT?.trim().toLowerCase() === "test" ? "test" : "live",
+      endpoints: {
+        initiation: endpoints.hostedUrl,
+        inquiry: endpoints.inquiryUrl,
+      },
+      callbackUrl,
+      gatewayRequestSent: false,
+      message: "تشخيص آمن فقط؛ لم يتم إرسال معاملة أو عرض أي بيانات اعتماد.",
+    });
   } catch (err) {
     handleError(err, res);
   }
@@ -492,7 +368,8 @@ export async function handleRajhiCallback(req: Request, res: Response): Promise<
     }
 
     const siteSettings = await db.collection("settings").findOne({});
-    const resourceKey = (siteSettings as any)?.rajhiResourceKey || process.env.RAJHI_RESOURCE_KEY;
+    const credentialResolution = resolveRajhiCredentials(siteSettings as Record<string, unknown> | null);
+    const resourceKey = credentialResolution.credentials?.resourceKey;
 
     if (!resourceKey) {
       console.error("[Rajhi Callback] No resource key configured!");
@@ -553,11 +430,13 @@ export async function handleRajhiCallback(req: Request, res: Response): Promise<
     const runInquiry = async (): Promise<{ queried: boolean; successful: boolean; result: string; amount?: number }> => {
       try {
         const s2 = (await db.collection("settings").findOne({})) as any;
-        const tId  = s2?.rajhiTranportalId       || process.env.RAJHI_TRANPORTAL_ID || "";
-        const tPwd = s2?.rajhiTranportalPassword || process.env.RAJHI_TRANPORTAL_PASSWORD || "";
-        const rKey = s2?.rajhiResourceKey        || process.env.RAJHI_RESOURCE_KEY || "";
+        const credentialResolution = resolveRajhiCredentials(s2);
+        if (!credentialResolution.configured || !credentialResolution.credentials) {
+          return { queried: false, successful: false, result: "" };
+        }
+        const { tranportalId: tId, tranportalPassword: tPwd, resourceKey: rKey } =
+          credentialResolution.credentials;
         const cbUrl = `${getPublicBaseUrl(process.env.BASE_URL)}/api/donations/rajhi-callback`;
-        if (!tId || !tPwd || !rKey) return { queried: false, successful: false, result: "" };
         const donationForInq = await donationsService.getDonationById(orderId);
         const rajhiRef = (donationForInq as any)?.rajhiRef;
         return await inquireRajhiPayment({
@@ -676,15 +555,18 @@ export async function rajhiInquiry(req: Request, res: Response): Promise<void> {
     const rajhiRef = d.rajhiRef;
 
     const siteSettings = await db.collection("settings").findOne({});
-    const s = siteSettings as any;
-    const tranportalId       = s?.rajhiTranportalId       || process.env.RAJHI_TRANPORTAL_ID || "";
-    const tranportalPassword = s?.rajhiTranportalPassword || process.env.RAJHI_TRANPORTAL_PASSWORD || "";
-    const resourceKey        = s?.rajhiResourceKey        || process.env.RAJHI_RESOURCE_KEY || "";
+    const credentialResolution = resolveRajhiCredentials(siteSettings as Record<string, unknown> | null);
 
-    if (!tranportalId || !tranportalPassword || !resourceKey) {
-      res.json({ success: false, message: "إعدادات بوابة الراجحي غير مكتملة" });
+    if (!credentialResolution.configured || !credentialResolution.credentials) {
+      res.json({
+        success: false,
+        message: "إعدادات بوابة الراجحي غير مكتملة",
+        credentialSource: credentialResolution.source,
+        missingFields: credentialResolution.missingFields,
+      });
       return;
     }
+    const { tranportalId, tranportalPassword, resourceKey } = credentialResolution.credentials;
 
       const baseUrl = getPublicBaseUrl(process.env.BASE_URL);
     const callbackUrl = `${baseUrl}/api/donations/rajhi-callback`;
@@ -737,15 +619,18 @@ export async function rajhiInquiry(req: Request, res: Response): Promise<void> {
 export async function rajhiRecoverPending(req: Request, res: Response): Promise<void> {
   try {
     const siteSettings = await db.collection("settings").findOne({});
-    const s = siteSettings as any;
-    const tranportalId       = s?.rajhiTranportalId       || process.env.RAJHI_TRANPORTAL_ID || "";
-    const tranportalPassword = s?.rajhiTranportalPassword || process.env.RAJHI_TRANPORTAL_PASSWORD || "";
-    const resourceKey        = s?.rajhiResourceKey        || process.env.RAJHI_RESOURCE_KEY || "";
+    const credentialResolution = resolveRajhiCredentials(siteSettings as Record<string, unknown> | null);
 
-    if (!tranportalId || !tranportalPassword || !resourceKey) {
-      res.status(400).json({ success: false, message: "إعدادات بوابة الراجحي غير مكتملة" });
+    if (!credentialResolution.configured || !credentialResolution.credentials) {
+      res.status(400).json({
+        success: false,
+        message: "إعدادات بوابة الراجحي غير مكتملة",
+        credentialSource: credentialResolution.source,
+        missingFields: credentialResolution.missingFields,
+      });
       return;
     }
+    const { tranportalId, tranportalPassword, resourceKey } = credentialResolution.credentials;
 
     // Find all pending OR recently-failed Rajhi donations (within 48 hours).
     // The donation _id IS the trackId sent to the gateway so we can query even without rajhiRef.

@@ -643,18 +643,21 @@ export default function AdminSettings() {
                     بوابة الدفع الإلكتروني — مصرف الراجحي
                   </CardTitle>
                   <CardDescription className="mt-1">
-                    بيانات التكامل من بريد بوابة الراجحي SecurePayments
+                    بيانات التكامل من بوابة الراجحي SecurePayments؛ اكتمال الحقول لا يؤكد تفعيلها لدى البنك
                   </CardDescription>
                 </div>
                 <Badge variant={form.rajhiTranportalId && form.rajhiTranportalPassword && form.rajhiResourceKey ? "default" : "secondary"} className="gap-1">
                   {form.rajhiTranportalId && form.rajhiTranportalPassword && form.rajhiResourceKey
-                    ? <><ShieldCheck className="h-3 w-3" /> مُفعّلة</>
-                    : <><AlertTriangle className="h-3 w-3" /> غير مُفعّلة</>
+                    ? <><ShieldCheck className="h-3 w-3" /> البيانات مكتملة</>
+                    : <><AlertTriangle className="h-3 w-3" /> البيانات ناقصة</>
                   }
                 </Badge>
               </div>
             </CardHeader>
             <CardContent className="space-y-4">
+              <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 text-xs text-blue-800">
+                في الإنتاج، أسرار Vercel الثلاثة لها الأولوية على هذه الحقول. إذا ضُبط أي سرّ منها، يجب ضبط المجموعة كاملة؛ وإلا سيتوقف الدفع برسالة إعدادات ناقصة.
+              </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label className="text-xs font-bold text-muted-foreground">Tranportal ID — معرّف البوابة</Label>
@@ -662,7 +665,7 @@ export default function AdminSettings() {
                     data-testid="input-rajhi-tranportal-id"
                     value={form.rajhiTranportalId}
                     onChange={(e) => setForm({ ...form, rajhiTranportalId: e.target.value })}
-                    placeholder="مثال: 4wJ0Z1MeGyUk71e"
+                    placeholder="أدخل معرّف الإنتاج من البنك"
                     dir="ltr"
                     className="font-mono"
                   />
@@ -724,7 +727,7 @@ export default function AdminSettings() {
                     data-testid="input-rajhi-terminal-id"
                     value={form.rajhiTerminalId}
                     onChange={(e) => setForm({ ...form, rajhiTerminalId: e.target.value })}
-                    placeholder="مثال: PG580400"
+                    placeholder="رقم الطرفية من البنك"
                     dir="ltr"
                     className="font-mono"
                   />
@@ -735,20 +738,14 @@ export default function AdminSettings() {
                     data-testid="input-rajhi-merchant-id"
                     value={form.rajhiMerchantId}
                     onChange={(e) => setForm({ ...form, rajhiMerchantId: e.target.value })}
-                    placeholder="مثال: 600004862"
+                    placeholder="رقم التاجر من البنك"
                     dir="ltr"
                     className="font-mono"
                   />
                 </div>
               </div>
-              <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 text-xs text-blue-800 space-y-1">
-                <p className="font-bold">معلومات الحساب المُفعَّل حالياً</p>
-                <div className="grid grid-cols-2 gap-x-4 gap-y-0.5 font-mono">
-                  <span className="text-blue-600">Terminal ID:</span><span>PG580400</span>
-                  <span className="text-blue-600">Merchant ID:</span><span>600004862</span>
-                  <span className="text-blue-600">Merchant Name:</span><span>TUWAIQASSOCIATION</span>
-                  <span className="text-blue-600">Website:</span><span>tuwaiqassociation.sa</span>
-                </div>
+              <div className="bg-slate-50 border rounded-lg p-3 text-xs text-muted-foreground">
+                رقم الطرفية ورقم التاجر للمراجعة مع البنك؛ الطلب الحالي يستخدم معرّف البوابة وكلمة المرور ومفتاح التشفير الأول. اطلب من الراجحي تأكيد ربطها ببيئة الإنتاج.
               </div>
               <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-xs text-amber-800 space-y-1">
                 <p className="font-bold flex items-center gap-1"><AlertTriangle className="h-3 w-3" /> تنبيه أمني</p>

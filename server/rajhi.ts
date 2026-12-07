@@ -28,6 +28,81 @@ import crypto from "crypto";
  */
 
 export type RajhiGatewayEnvironment = "test" | "live";
+export type RajhiCredentialSource = "environment" | "admin_settings" | "none";
+
+export interface RajhiCredentials {
+  tranportalId: string;
+  tranportalPassword: string;
+  resourceKey: string;
+}
+
+export interface RajhiCredentialResolution {
+  configured: boolean;
+  source: RajhiCredentialSource;
+  credentials?: RajhiCredentials;
+  missingFields: string[];
+}
+
+/**
+ * Prefer the deployment's protected environment settings as one complete set.
+ * Never mix a partial environment set with values stored in the admin database.
+ * The database settings remain a fallback for environments without any gateway
+ * environment variables configured.
+ */
+export function resolveRajhiCredentials(
+  siteSettings: Record<string, unknown> | null | undefined,
+  env: Record<string, string | undefined> = process.env,
+): RajhiCredentialResolution {
+  const clean = (value: unknown): string =>
+    typeof value === "string" ? value.trim() : "";
+
+  const environmentCredentials: RajhiCredentials = {
+    tranportalId: clean(env.RAJHI_TRANPORTAL_ID),
+    tranportalPassword: clean(env.RAJHI_TRANPORTAL_PASSWORD),
+    resourceKey: clean(env.RAJHI_RESOURCE_KEY),
+  };
+  const environmentHasAny = Object.values(environmentCredentials).some(Boolean);
+
+  const adminCredentials: RajhiCredentials = {
+    tranportalId: clean(siteSettings?.rajhiTranportalId),
+    tranportalPassword: clean(siteSettings?.rajhiTranportalPassword),
+    resourceKey: clean(siteSettings?.rajhiResourceKey),
+  };
+
+  const fields: Array<[keyof RajhiCredentials, string]> = [
+    ["tranportalId", "Tranportal ID"],
+    ["tranportalPassword", "Tranportal password"],
+    ["resourceKey", "resource key"],
+  ];
+
+  const resolveSet = (
+    credentials: RajhiCredentials,
+    source: Exclude<RajhiCredentialSource, "none">,
+  ): RajhiCredentialResolution => {
+    const missingFields = fields
+      .filter(([key]) => !credentials[key])
+      .map(([, label]) => label);
+
+    return missingFields.length
+      ? { configured: false, source, missingFields }
+      : { configured: true, source, credentials, missingFields: [] };
+  };
+
+  if (environmentHasAny) {
+    return resolveSet(environmentCredentials, "environment");
+  }
+
+  const adminHasAny = Object.values(adminCredentials).some(Boolean);
+  if (adminHasAny) {
+    return resolveSet(adminCredentials, "admin_settings");
+  }
+
+  return {
+    configured: false,
+    source: "none",
+    missingFields: fields.map(([, label]) => label),
+  };
+}
 
 export function getRajhiGatewayEndpoints(environment = process.env.RAJHI_ENVIRONMENT) {
   const isTest = environment?.trim().toLowerCase() === "test";
