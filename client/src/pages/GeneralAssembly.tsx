@@ -18,6 +18,13 @@ export default function GeneralAssembly() {
   const { data: content, isLoading } = useQuery<any>({
     queryKey: ["/api/content/assembly"],
   });
+  const sectionText = (id: string, fallback: string) =>
+    typeof content?.sections?.[id] === "string" ? content.sections[id] : fallback;
+  const sectionProps = (id: string, label: string) => ({
+    "data-platform-editor-page": "assembly",
+    "data-platform-editor-section-id": id,
+    "data-platform-editor-label": label,
+  });
 
   return (
     <div className="min-h-screen flex flex-col" style={{ backgroundColor: "hsl(35 28% 97%)" }} dir="rtl">
@@ -39,17 +46,25 @@ export default function GeneralAssembly() {
                 style={{ background: "rgba(255,255,255,0.15)", border: "1px solid rgba(255,255,255,0.25)", backdropFilter: "blur(8px)" }}>
                 <Building2 className="w-10 h-10 text-white" />
               </div>
-              <p className="text-emerald-200 text-sm font-bold uppercase tracking-widest mb-3">جمعية طويق للخدمات الإنسانية</p>
+              <p
+                className="text-emerald-200 text-sm font-bold uppercase tracking-widest mb-3"
+                {...sectionProps("hero-association-name", "اسم الجمعية في العنوان")}
+              >
+                {sectionText("hero-association-name", "جمعية طويق للخدمات الإنسانية")}
+              </p>
               <h1
                 className="text-4xl md:text-5xl font-black text-white mb-4 leading-tight"
                 data-platform-editor-page="assembly"
                 data-platform-editor-field="title"
                 data-platform-editor-label="عنوان الجمعية العمومية"
               >
-                الجمعية العمومية
+                {content?.title || "الجمعية العمومية"}
               </h1>
-              <p className="text-white/70 max-w-2xl mx-auto text-base leading-relaxed">
-                الجمعية العمومية هي السلطة العليا للجمعية، وتتكون من جميع الأعضاء المؤسسين والمنتسبين وفق اللوائح المعتمدة.
+              <p
+                className="text-white/70 max-w-2xl mx-auto text-base leading-relaxed"
+                {...sectionProps("hero-description", "وصف الصفحة")}
+              >
+                {sectionText("hero-description", "الجمعية العمومية هي السلطة العليا للجمعية، وتتكون من جميع الأعضاء المؤسسين والمنتسبين وفق اللوائح المعتمدة.")}
               </p>
               <div className="w-24 h-1 mx-auto rounded-full mt-6" style={{ background: "hsl(28 44% 59%)" }} />
             </motion.div>
@@ -63,7 +78,9 @@ export default function GeneralAssembly() {
             <span>/</span>
             <a href="/about" className="hover:text-primary">عن الجمعية</a>
             <span>/</span>
-            <span className="font-medium" style={{ color: "hsl(152 42% 28%)" }}>الجمعية العمومية</span>
+            <span className="font-medium" style={{ color: "hsl(152 42% 28%)" }} {...sectionProps("breadcrumb-title", "عنوان مسار الصفحة")}>
+              {content?.title || "الجمعية العمومية"}
+            </span>
           </div>
         </div>
 
@@ -72,13 +89,15 @@ export default function GeneralAssembly() {
           <div className="container mx-auto px-4">
             <div className="flex flex-wrap items-center justify-center gap-8">
               {[
-                { icon: Award, text: "جهة إشرافية عليا", color: "hsl(28 44% 50%)" },
-                { icon: Shield, text: "ترخيص: 17660 | سجل: 1000823030", color: "hsl(152 42% 28%)" },
-                { icon: BookOpen, text: "تجتمع وفق اللوائح الأساسية", color: "hsl(210 60% 35%)" },
+                { id: "official-badge-1", icon: Award, text: "جهة إشرافية عليا", color: "hsl(28 44% 50%)" },
+                { id: "official-badge-2", icon: Shield, text: "ترخيص: 17660 | سجل: 1000823030", color: "hsl(152 42% 28%)" },
+                { id: "official-badge-3", icon: BookOpen, text: "تجتمع وفق اللوائح الأساسية", color: "hsl(210 60% 35%)" },
               ].map((b) => (
-                <div key={b.text} className="flex items-center gap-2">
+                <div key={b.id} className="flex items-center gap-2">
                   <b.icon className="w-5 h-5" style={{ color: b.color }} />
-                  <span className="text-sm font-bold" style={{ color: "hsl(210 22% 20%)" }}>{b.text}</span>
+                  <span className="text-sm font-bold" style={{ color: "hsl(210 22% 20%)" }} {...sectionProps(b.id, `شارة: ${b.text}`)}>
+                    {sectionText(b.id, b.text)}
+                  </span>
                 </div>
               ))}
             </div>
@@ -96,11 +115,13 @@ export default function GeneralAssembly() {
           >
             <div className="px-8 py-5 flex items-center gap-3" style={{ background: "linear-gradient(135deg, hsl(152 42% 28%), hsl(165 42% 35%))" }}>
               <Building2 className="w-6 h-6 text-white" />
-              <h2 className="text-white font-black text-xl">ما هي الجمعية العمومية؟</h2>
+              <h2 className="text-white font-black text-xl" {...sectionProps("overview-heading", "عنوان قسم التعريف")}>
+                {sectionText("overview-heading", "ما هي الجمعية العمومية؟")}
+              </h2>
             </div>
             <div className="p-8">
-              <p className="text-gray-700 leading-9 text-base mb-6">
-                الجمعية العمومية هي الهيئة التشريعية الأعلى لجمعية طويق للخدمات الإنسانية، وتضم جميع الأعضاء المؤسسين والمنتسبين المعتمدين. تتمتع الجمعية العمومية بصلاحيات واسعة تشمل اعتماد الخطط الاستراتيجية والميزانيات السنوية وانتخاب مجلس الإدارة.
+              <p className="text-gray-700 leading-9 text-base mb-6" {...sectionProps("overview-description", "شرح الجمعية العمومية")}>
+                {sectionText("overview-description", "الجمعية العمومية هي الهيئة التشريعية الأعلى لجمعية طويق للخدمات الإنسانية، وتضم جميع الأعضاء المؤسسين والمنتسبين المعتمدين. تتمتع الجمعية العمومية بصلاحيات واسعة تشمل اعتماد الخطط الاستراتيجية والميزانيات السنوية وانتخاب مجلس الإدارة.")}
               </p>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {[
@@ -113,7 +134,9 @@ export default function GeneralAssembly() {
                 ].map((item, i) => (
                   <div key={i} className="flex items-center gap-3 p-3 rounded-xl" style={{ background: "hsl(152 42% 97%)", border: "1px solid hsl(152 42% 88%)" }}>
                     <CheckCircle2 className="w-5 h-5 shrink-0" style={{ color: "hsl(152 42% 28%)" }} />
-                    <span className="text-sm font-medium text-gray-700">{item}</span>
+                    <span className="text-sm font-medium text-gray-700" {...sectionProps(`overview-duty-${i + 1}`, `صلاحية ${i + 1}`)}>
+                      {sectionText(`overview-duty-${i + 1}`, item)}
+                    </span>
                   </div>
                 ))}
               </div>
@@ -128,7 +151,9 @@ export default function GeneralAssembly() {
           >
             <div className="px-8 py-5 flex items-center gap-3" style={{ background: "linear-gradient(135deg, hsl(28 44% 44%), hsl(35 44% 52%))" }}>
               <Star className="w-6 h-6 text-white" />
-              <h2 className="text-white font-black text-xl">أدوار ومناصب الجمعية العمومية</h2>
+              <h2 className="text-white font-black text-xl" {...sectionProps("roles-heading", "عنوان قسم الأدوار")}>
+                {sectionText("roles-heading", "أدوار ومناصب الجمعية العمومية")}
+              </h2>
             </div>
             <div className="p-8">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -139,8 +164,12 @@ export default function GeneralAssembly() {
                       {i + 1}
                     </div>
                     <div>
-                      <h3 className="font-bold text-base mb-1" style={{ color: "hsl(210 22% 14%)" }}>{role.title}</h3>
-                      <p className="text-sm leading-relaxed" style={{ color: "hsl(215 15% 45%)" }}>{role.desc}</p>
+                       <h3 className="font-bold text-base mb-1" style={{ color: "hsl(210 22% 14%)" }} {...sectionProps(`role-${i + 1}-title`, `اسم المنصب ${i + 1}`)}>
+                         {sectionText(`role-${i + 1}-title`, role.title)}
+                       </h3>
+                       <p className="text-sm leading-relaxed" style={{ color: "hsl(215 15% 45%)" }} {...sectionProps(`role-${i + 1}-description`, `وصف المنصب ${i + 1}`)}>
+                         {sectionText(`role-${i + 1}-description`, role.desc)}
+                       </p>
                     </div>
                   </div>
                 ))}
@@ -161,7 +190,9 @@ export default function GeneralAssembly() {
             >
               <div className="px-8 py-5 flex items-center gap-3" style={{ background: "linear-gradient(135deg, hsl(210 60% 22%), hsl(220 55% 30%))" }}>
                 <Users className="w-6 h-6 text-white" />
-                <h2 className="text-white font-black text-xl">أعضاء الجمعية العمومية</h2>
+                <h2 className="text-white font-black text-xl" {...sectionProps("members-heading", "عنوان قائمة الأعضاء")}>
+                  {sectionText("members-heading", "أعضاء الجمعية العمومية")}
+                </h2>
               </div>
               <div
                 className="p-8 [&_h1]:font-black [&_h1]:text-2xl [&_h1]:mb-6 [&_h1]:text-gray-800 [&_h2]:font-bold [&_h2]:text-xl [&_h2]:mb-4 [&_h2]:mt-8 [&_h2]:border-r-4 [&_h2]:border-emerald-500 [&_h2]:pr-4 [&_h2]:text-gray-700 [&_p]:leading-9 [&_p]:text-gray-700 [&_ul]:list-none [&_ul]:space-y-2 [&_ul]:pr-0 [&_li]:flex [&_li]:items-center [&_li]:gap-3 [&_li]:py-3 [&_li]:border-b [&_li]:border-gray-100 [&_li]:text-gray-800 [&_li]:font-medium [&_ol]:list-none [&_ol]:space-y-2 [&_ol]:pr-0"
@@ -180,12 +211,18 @@ export default function GeneralAssembly() {
             style={{ background: "linear-gradient(135deg, hsl(152 42% 28%), hsl(165 42% 35%))", color: "white" }}
           >
             <div>
-              <p className="font-black text-lg">جمعية طويق للخدمات الإنسانية</p>
-              <p className="text-white/70 text-sm">رقم السجل: 1000823030 | رقم الترخيص: 17660 | الرياض، المملكة العربية السعودية</p>
+              <p className="font-black text-lg" {...sectionProps("footer-association-name", "اسم الجمعية في أسفل الصفحة")}>
+                {sectionText("footer-association-name", "جمعية طويق للخدمات الإنسانية")}
+              </p>
+              <p className="text-white/70 text-sm" {...sectionProps("footer-details", "بيانات الترخيص ومقر الجمعية")}>
+                {sectionText("footer-details", "رقم السجل: 1000823030 | رقم الترخيص: 17660 | الرياض، المملكة العربية السعودية")}
+              </p>
             </div>
             <div className="flex items-center gap-2">
               <Shield className="w-6 h-6 text-emerald-300" />
-              <span className="text-white/90 font-medium">مرخّصة رسمياً</span>
+              <span className="text-white/90 font-medium" {...sectionProps("footer-license-label", "حالة الترخيص")}>
+                {sectionText("footer-license-label", "مرخّصة رسمياً")}
+              </span>
             </div>
           </motion.div>
         </div>

@@ -196,6 +196,7 @@ export const contentSchema = z.object({
   imageUrl: z.string().optional(),
   videoUrl: z.string().optional(),
   images: z.array(z.string()).optional(),
+  sections: z.record(z.string()).optional(),
   metaDescription: z.string().optional(),
   updatedAt: z.date().optional(),
 });

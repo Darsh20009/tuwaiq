@@ -3,7 +3,8 @@ import { useAuth } from "@/hooks/use-auth";
 
 type EditorSelection = {
   pageSlug?: string;
-  field?: "title" | "content" | "imageUrl";
+  field?: "title" | "content" | "imageUrl" | "section";
+  sectionId?: string;
   text?: string;
   imageUrl?: string;
   label: string;
@@ -26,8 +27,8 @@ export function PlatformEditorPreviewBridge() {
     const style = document.createElement("style");
     style.dataset.platformEditorStyle = "true";
     style.textContent = `
-      [data-platform-editor-field], [data-platform-editor-entity] { cursor: crosshair !important; }
-      [data-platform-editor-field]:hover, [data-platform-editor-entity]:hover {
+      [data-platform-editor-field], [data-platform-editor-section-id], [data-platform-editor-entity] { cursor: crosshair !important; }
+      [data-platform-editor-field]:hover, [data-platform-editor-section-id]:hover, [data-platform-editor-entity]:hover {
         outline: 2px solid #15936b !important;
         outline-offset: 3px !important;
       }
@@ -37,11 +38,12 @@ export function PlatformEditorPreviewBridge() {
     const handleClick = (event: MouseEvent) => {
       const target = event.target;
       if (!(target instanceof Element)) return;
-      const editable = target.closest<HTMLElement>("[data-platform-editor-field], [data-platform-editor-entity]");
+      const editable = target.closest<HTMLElement>("[data-platform-editor-field], [data-platform-editor-section-id], [data-platform-editor-entity]");
       if (!editable) return;
 
       const pageSlug = editable.dataset.platformEditorPage;
       const field = editable.dataset.platformEditorField as EditorSelection["field"];
+      const sectionId = editable.dataset.platformEditorSectionId;
       const entity = editable.dataset.platformEditorEntity as EditorSelection["entity"];
       const selection: EditorSelection = {
         label: editable.dataset.platformEditorLabel || editable.tagName.toLowerCase(),
@@ -53,6 +55,11 @@ export function PlatformEditorPreviewBridge() {
         selection.field = field;
         if (field === "imageUrl") selection.imageUrl = (editable as HTMLImageElement).src || "";
         else selection.text = field === "content" ? editable.innerHTML : editable.textContent || "";
+      } else if (pageSlug && sectionId) {
+        selection.pageSlug = pageSlug;
+        selection.field = "section";
+        selection.sectionId = sectionId;
+        selection.text = editable.textContent || "";
       } else if (entity) {
         selection.entity = entity;
         selection.entityId = editable.dataset.platformEditorId;
@@ -85,6 +92,13 @@ export function PlatformEditorPreviewBridge() {
         return;
       }
       if (typeof pageSlug !== "string" || typeof value !== "string") return;
+      if (field === "section" && typeof message.sectionId === "string") {
+        const section = document.querySelector<HTMLElement>(
+          `[data-platform-editor-page="${CSS.escape(pageSlug)}"][data-platform-editor-section-id="${CSS.escape(message.sectionId)}"]`,
+        );
+        if (section) section.textContent = value;
+        return;
+      }
       const editable = document.querySelector<HTMLElement>(
         `[data-platform-editor-page="${CSS.escape(pageSlug)}"][data-platform-editor-field="${CSS.escape(String(field))}"]`,
       );

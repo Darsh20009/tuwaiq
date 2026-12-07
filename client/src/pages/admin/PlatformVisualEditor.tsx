@@ -38,6 +38,7 @@ type ContentRecord = {
   imageUrl?: string | null;
   images?: string[] | null;
   videoUrl?: string | null;
+  sections?: Record<string, string> | null;
   metaDescription?: string | null;
   metaDescriptionEn?: string | null;
 };
@@ -50,12 +51,14 @@ type FormState = {
   imageUrl: string;
   images: string[];
   videoUrl: string;
+  sections: Record<string, string>;
   metaDescription: string;
   metaDescriptionEn: string;
 };
 type Selection = {
   pageSlug?: string;
-  field?: "title" | "content" | "imageUrl";
+  field?: "title" | "content" | "imageUrl" | "section";
+  sectionId?: string;
   text?: string;
   imageUrl?: string;
   label: string;
@@ -66,7 +69,7 @@ type Selection = {
 
 const EMPTY_FORM: FormState = {
   title: "", titleEn: "", content: "", contentEn: "", imageUrl: "", images: [],
-  videoUrl: "", metaDescription: "", metaDescriptionEn: "",
+  videoUrl: "", sections: {}, metaDescription: "", metaDescriptionEn: "",
 };
 
 function normalizeHomeStats(value: unknown): HomeStat[] {
@@ -122,6 +125,7 @@ function normalizeRecord(record?: ContentRecord): FormState {
     imageUrl: record.imageUrl || "",
     images: Array.isArray(record.images) ? record.images : [],
     videoUrl: record.videoUrl || "",
+    sections: record.sections && typeof record.sections === "object" ? record.sections : {},
     metaDescription: record.metaDescription || "",
     metaDescriptionEn: record.metaDescriptionEn || "",
   };
@@ -230,10 +234,25 @@ export default function PlatformVisualEditor() {
         const changingPage = next.pageSlug !== activeSlug;
         if (changingPage) setActiveSlug(next.pageSlug);
         const nextForm = normalizeRecord(record);
+        if (next.field === "section" && next.sectionId) {
+          nextForm.sections[next.sectionId] = record?.sections?.[next.sectionId] ?? next.text ?? "";
+        }
         if (!record && next.field === "title") nextForm.title = next.text || "";
         if (!record && next.field === "content") nextForm.content = next.text || "";
         if (!record && next.field === "imageUrl") nextForm.imageUrl = next.imageUrl || "";
-        if (changingPage || (!record && JSON.stringify(form) === JSON.stringify(EMPTY_FORM))) setForm(nextForm);
+        if (changingPage) {
+          setForm(nextForm);
+        } else if (next.field === "section" && next.sectionId) {
+          setForm((previous) => ({
+            ...previous,
+            sections: {
+              ...previous.sections,
+              [next.sectionId!]: previous.sections[next.sectionId!] ?? record?.sections?.[next.sectionId!] ?? next.text ?? "",
+            },
+          }));
+        } else if (!record && JSON.stringify(form) === JSON.stringify(EMPTY_FORM)) {
+          setForm(nextForm);
+        }
       } else if (!next.entity && !next.pageSlug) {
         const matchingRoute = ROUTES.find((item) => item.path === (next.route || route));
         if (matchingRoute?.slug && contentQuery.data?.some((item) => item.slug === matchingRoute.slug)) {
@@ -267,6 +286,16 @@ export default function PlatformVisualEditor() {
       return;
     }
     if (!selection?.pageSlug) return;
+    if (selection.field === "section" && selection.sectionId) {
+      target.postMessage({
+        type: "platform-editor-preview-update",
+        pageSlug: selection.pageSlug,
+        field: "section",
+        sectionId: selection.sectionId,
+        value: form.sections[selection.sectionId] ?? "",
+      }, window.location.origin);
+      return;
+    }
     for (const [field, value] of Object.entries({
       title: form.title,
       content: form.content,
@@ -279,7 +308,7 @@ export default function PlatformVisualEditor() {
         value,
       }, window.location.origin);
     }
-  }, [form.title, form.content, form.imageUrl, homeStats, selection]);
+  }, [form.title, form.content, form.imageUrl, form.sections, homeStats, selection]);
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -292,6 +321,7 @@ export default function PlatformVisualEditor() {
         imageUrl: form.imageUrl,
         images: form.images,
         videoUrl: form.videoUrl,
+        sections: form.sections,
         metaDescription: form.metaDescription,
         metaDescriptionEn: form.metaDescriptionEn,
       };
@@ -368,7 +398,7 @@ export default function PlatformVisualEditor() {
     ? homeStats.find((item) => item.id === selection.entityId)
     : undefined;
   const selectedUnsupported = selection?.entity && selection.entity !== "homeStat" ? MANAGERS[selection.entity] : null;
-  const selectedEditable = Boolean(selection && !selection.entity && ["title", "content", "imageUrl"].includes(selection.field || ""));
+  const selectedEditable = Boolean(selection && !selection.entity && ["title", "content", "imageUrl", "section"].includes(selection.field || ""));
   const activeRoute = ROUTES.find((item) => item.path === route);
   const homeStatsDirty = JSON.stringify(homeStats) !== JSON.stringify(normalizeHomeStats(settingsQuery.data?.homeStats));
   const dirty = selection?.entity === "homeStat"
@@ -552,19 +582,37 @@ export default function PlatformVisualEditor() {
                     <div className="rounded-xl bg-[#edf3ea] px-3 py-2 text-xs leading-5 text-[#617563]">
                       تم اختيار {selection?.label}. التعديل أدناه يخص صفحة <strong className="text-[#315440]">{activeRoute?.label}</strong>.
                     </div>
-                    {(
+                    {selection?.field === "section" && selection.sectionId && (
+                      <div className="space-y-1.5">
+                        <Label htmlFor="page-section-text">نص الجزء المحدد</Label>
+                        <Textarea
+                          id="page-section-text"
+                          className="min-h-28"
+                          value={form.sections[selection.sectionId] ?? ""}
+                          onChange={(event) => {
+                            const value = event.target.value;
+                            setForm((previous) => ({
+                              ...previous,
+                              sections: { ...previous.sections, [selection.sectionId!]: value },
+                            }));
+                            setSaved(false);
+                          }}
+                        />
+                      </div>
+                    )}
+                    {selection?.field === "title" && (
                       <div className="space-y-3">
                         <div className="space-y-1.5"><Label htmlFor="page-title">العنوان بالعربية</Label><Input id="page-title" value={form.title} onChange={(event) => { setForm({ ...form, title: event.target.value }); setSaved(false); }} /></div>
                         <div className="space-y-1.5"><Label htmlFor="page-title-en">العنوان بالإنجليزية</Label><Input id="page-title-en" dir="ltr" value={form.titleEn} onChange={(event) => { setForm({ ...form, titleEn: event.target.value }); setSaved(false); }} /></div>
                       </div>
                     )}
-                    {(
+                    {selection?.field === "content" && (
                       <div className="space-y-3">
                         <div className="space-y-1.5"><Label htmlFor="page-content">المحتوى بالعربية</Label><div id="page-content" className="overflow-hidden rounded-md border bg-white text-[#193b2c]" dir="rtl"><ReactQuill theme="snow" value={form.content} onChange={(value) => { setForm({ ...form, content: value }); setSaved(false); }} modules={contentEditorModules} /></div></div>
                         <div className="space-y-1.5"><Label htmlFor="page-content-en">المحتوى بالإنجليزية</Label><Textarea id="page-content-en" dir="ltr" className="min-h-24" value={form.contentEn} onChange={(event) => { setForm({ ...form, contentEn: event.target.value }); setSaved(false); }} /></div>
                       </div>
                     )}
-                    {(
+                    {selection?.field === "imageUrl" && (
                       <div className="space-y-3">
                         <div className="overflow-hidden rounded-xl border border-[#dce6d9] bg-[#f1f3ee]">
                           {form.imageUrl ? <img src={form.imageUrl} alt="الصورة المختارة للصفحة" className="h-44 w-full object-cover" /> : <div className="flex h-36 items-center justify-center text-[#8b998a]"><ImageIcon className="h-8 w-8" /></div>}
@@ -579,8 +627,8 @@ export default function PlatformVisualEditor() {
                 ) : (
                   <div className="rounded-xl border border-dashed border-[#cbd9cd] bg-[#f7f9f4] px-4 py-5 text-center">
                     <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-[#e8f0e7] text-[#558065]"><WandSparkles className="h-4 w-4" /></div>
-                    <p className="mt-3 text-sm font-semibold">انقر على نص أو صورة في المعاينة</p>
-                    <p className="mt-1 text-xs leading-5 text-[#819084]">ستظهر أدوات التحرير هنا إذا كان العنصر مدعوماً.</p>
+                    <p className="mt-3 text-sm font-semibold">انقر على النص الذي تريد تعديله</p>
+                    <p className="mt-1 text-xs leading-5 text-[#819084]">العناصر المحددة بإطار أخضر قابلة للتعديل، وسيظهر حقلها هنا.</p>
                   </div>
                 )}
               </CardContent>
