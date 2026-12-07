@@ -110,7 +110,9 @@ export function getRajhiGatewayEndpoints(environment = process.env.RAJHI_ENVIRON
     ? "https://securepayments.alrajhibank.com.sa"
     : "https://digitalpayments.alrajhibank.com.sa";
   return {
-    hostedUrl: `${origin}/pg/payment/hosted.htm`,
+    hostedUrl: isTest
+      ? `${origin}/pg/payment/hosted.htm`
+      : `${origin}/pg/payment/hosted.htm?param=paymentInit`,
     inquiryUrl: `${origin}/pg/payment/tranportal.htm`,
     paymentPageUrl: `${origin}/pg/paymentpage.htm`,
   };

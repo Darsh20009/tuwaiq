@@ -53,6 +53,11 @@ them is set, the app uses the environment set exclusively and reports missing
 fields instead of mixing it with admin-database credentials. Admin settings are
 used only when none of the Rajhi environment variables is set.
 
+The live payment initiation endpoint is
+`https://digitalpayments.alrajhibank.com.sa/pg/payment/hosted.htm?param=paymentInit`.
+Action 8 inquiries use
+`https://digitalpayments.alrajhibank.com.sa/pg/payment/tranportal.htm`.
+
 Do not use live gateway/email credentials to test Preview deployments. The
 Replit development preview is private and must not be used for a real payment
 or as a bank callback URL. Use the canonical `www` host for production

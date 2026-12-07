@@ -192,7 +192,7 @@ test("Rajhi callback requires encrypted provider data and ignores simulation cla
 
 test("Rajhi inquiry uses the action 8 tranportal endpoint for each environment", () => {
   assert.deepEqual(getRajhiGatewayEndpoints("live"), {
-    hostedUrl: "https://digitalpayments.alrajhibank.com.sa/pg/payment/hosted.htm",
+    hostedUrl: "https://digitalpayments.alrajhibank.com.sa/pg/payment/hosted.htm?param=paymentInit",
     inquiryUrl: "https://digitalpayments.alrajhibank.com.sa/pg/payment/tranportal.htm",
     paymentPageUrl: "https://digitalpayments.alrajhibank.com.sa/pg/paymentpage.htm",
   });
@@ -331,7 +331,7 @@ test("Rajhi payment initiation redirects through the provider without a live req
       errorUrl: "https://tuwaiqassociation.sa/api/donations/rajhi-callback",
     });
     assert.equal(payment.redirectUrl, "https://digitalpayments.alrajhibank.com.sa/pg/paymentpage.htm?PaymentID=test-payment-id");
-    assert.equal(capturedRequest?.url, "https://digitalpayments.alrajhibank.com.sa/pg/payment/hosted.htm");
+    assert.equal(capturedRequest?.url, "https://digitalpayments.alrajhibank.com.sa/pg/payment/hosted.htm?param=paymentInit");
     assert.equal(capturedRequest?.body.includes("test-only-password"), false);
   } finally {
     globalThis.fetch = originalFetch;
