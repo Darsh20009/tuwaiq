@@ -68,7 +68,7 @@ const adminGroups = [
       { title: "الشات الداخلي", icon: MessageSquare, url: "/admin/chat" },
       { title: "البريد الداخلي", icon: Inbox, url: "/admin/mail" },
       { title: "البريد الإلكتروني", icon: Mail, url: "/admin/emails" },
-      { title: "واتساب - تجربة داخلية", icon: MessageSquare, url: "/admin/whatsapp-lab" },
+      { title: "واتساب ودعم العملاء", icon: MessageSquare, url: "/admin/whatsapp" },
     ],
   },
   {

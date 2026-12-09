@@ -10,6 +10,7 @@ import { sendEmail, emailTemplates } from "../../mail";
 import { generateCertificatePDF, generateInvoicePDF } from "../../pdf";
 import { fireNotify, fireNotifyAdmins } from "../../core/notifications";
 import { sendPurchaseCAPIEvents } from "../../capi";
+import { enqueueWhatsAppMessage, isWhatsAppProductionEnabled } from "../whatsapp/whatsapp-store";
 
 function computeLevel(total: number): string {
   if (total >= 100000) return "diamond";
@@ -192,9 +193,20 @@ export async function updateDonationStatus(filter: Record<string, any>, status: 
     { $set: { status, paymentStatus: status } },
     { new: false },
   );
-  if (!donation) return DonationModel.findOne(filter);
+  if (!donation) {
+    const existing = await DonationModel.findOne(filter);
+    if (status === "confirmed" && existing?.status === "confirmed") {
+      await queueWhatsAppDonationReceipt(existing).catch((error) => {
+        console.error("[WhatsApp] Confirmed donation receipt could not be queued:", (error as Error).message);
+      });
+    }
+    return existing;
+  }
 
   if (status === "confirmed") {
+    await queueWhatsAppDonationReceipt(donation).catch((error) => {
+      console.error("[WhatsApp] Confirmed donation receipt could not be queued:", (error as Error).message);
+    });
     // Update campaign progress
     if (donation.campaignId) {
       await CampaignModel.findByIdAndUpdate(donation.campaignId, {
@@ -354,6 +366,32 @@ export async function updateDonationStatus(filter: Record<string, any>, status: 
   }
 
   return DonationModel.findOne(filter);
+}
+
+async function queueWhatsAppDonationReceipt(donation: IDonation) {
+  if (!isWhatsAppProductionEnabled()) return;
+  let phone = donation.donorPhone;
+  if (!phone && donation.userId) {
+    const donor = await UserModel.findById(donation.userId).select("mobile phone").lean();
+    phone = donor?.mobile || donor?.phone;
+  }
+  if (!phone) return;
+
+  const serviceName = String((donation as any).serviceTitleSnapshot || donation.type || "تبرع عام").trim();
+  const receiptNumber = String(donation.receiptId || donation.certificateId || donation._id.toString());
+  await enqueueWhatsAppMessage({
+    phone,
+    text: [
+      "تم تأكيد تبرعك لجمعية طويق للخدمات الإنسانية.",
+      `المبلغ: ${donation.amount} ${donation.currency || "SAR"}`,
+      `الخدمة: ${serviceName}`,
+      `رقم الإيصال: ${receiptNumber}`,
+      "شكرًا لثقتك وعطائك.",
+    ].join("\n"),
+    kind: "receipt",
+    dedupeKey: `donation-receipt:${donation._id.toString()}`,
+    metadata: { donationId: donation._id.toString(), receiptNumber },
+  });
 }
 
 export async function getDonations(query: {

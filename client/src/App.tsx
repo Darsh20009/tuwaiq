@@ -74,7 +74,7 @@ import AdminFAQ from "@/pages/admin/AdminFAQ";
 import AdminBanners from "@/pages/admin/AdminBanners";
 import AdminTracking from "@/pages/admin/AdminTracking";
 import PlatformVisualEditor from "@/pages/admin/PlatformVisualEditor";
-import AdminWhatsAppPoc from "@/pages/admin/AdminWhatsAppPoc";
+import AdminWhatsApp from "@/pages/admin/AdminWhatsApp";
 import FAQPage from "@/pages/FAQ";
 import TrackDonation from "@/pages/TrackDonation";
 import { PlatformEditorPreviewBridge } from "@/components/PlatformEditorPreviewBridge";
@@ -404,8 +404,8 @@ function Router() {
       <Route path="/admin/tracking">
         <AdminLayout><AdminTracking /></AdminLayout>
       </Route>
-      <Route path="/admin/whatsapp-lab">
-        <AdminLayout><AdminWhatsAppPoc /></AdminLayout>
+      <Route path="/admin/whatsapp">
+        <AdminLayout><AdminWhatsApp /></AdminLayout>
       </Route>
 
       {/* Delivery Agent Routes */}

@@ -1,0 +1,23 @@
+services:
+  - type: worker
+    name: tuwaiq-whatsapp-worker
+    runtime: node
+    buildCommand: npm ci && npm run build:whatsapp-worker
+    startCommand: node dist/whatsapp-worker.mjs
+    disk:
+      name: whatsapp-auth
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: 20.20.0
+      - key: NODE_ENV
+        value: production
+      - key: WHATSAPP_SEND_ENABLED
+        value: "true"
+      - key: MONGODB_URI
+        sync: false
+      - key: WHATSAPP_AUTH_DIR
+        value: /var/data/whatsapp-auth
+      - key: OPENAI_API_KEY
+        sync: false

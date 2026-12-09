@@ -242,8 +242,12 @@ server/
 - **Endpoint**: `POST /api/donations/:id/send-pdf` — accepts `{ email }`, generates both PDFs, emails as attachments
 - **`client/src/pages/PaymentResult.tsx`**: Success screen now shows email input for guest donors to receive their PDF documents without logging in
 
-## WhatsApp Baileys — Internal Test Only
-- The Baileys page at `/admin/whatsapp-lab` is a development-only proof of concept.
-- Never use it for customer login codes, donation receipts, donor campaigns, automated replies, or production WhatsApp accounts.
-- It only supports admin-initiated test messages and keeps received test text in process memory; the linked session is stored locally under an ignored data directory.
-- Production WhatsApp messaging requires an approved, supported provider and explicit donor consent.
+## WhatsApp Baileys — Render Worker
+- Owner chose Baileys for customer phone-login codes, confirmed-donation receipts, and inbound support replies, with a global outbound queue spacing messages by at least two seconds.
+- Keep the public website/API on Vercel and run Baileys in a separate always-on Render Background Worker; Vercel Functions must not hold the WhatsApp socket.
+- Persist the Baileys auth state on a Render persistent disk and queue/conversation records in MongoDB. Never commit or log the auth state or QR.
+- Send only transactional OTP/receipt messages and replies to inbound conversations. Do not send unsolicited donor campaigns; require explicit consent and honor opt-out before adding marketing.
+- AI support must use approved public association information only, reveal no donor/payment data, and hand off uncertain requests to staff.
+- Baileys is unofficial and can disconnect or lead to number restrictions; do not promise production reliability. Never send live messages from development or tests.
+- Render worker environment: set the production `MONGODB_URI` and, only when enabling AI support, `OPENAI_API_KEY` in Render's private environment settings. Set `WHATSAPP_SEND_ENABLED=true` only in production Vercel/Render; never set it in Replit or tests. Do not copy production Mongo credentials into the Replit development environment.
+- See `WHATSAPP-RENDER.md` for deployment, QR pairing, and operational requirements.

@@ -1,0 +1,466 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import makeWASocket, { DisconnectReason, useMultiFileAuthState } from "@whiskeysockets/baileys";
+import { connectToMongo, db } from "./db";
+import {
+  enqueueWhatsAppMessage,
+  ensureWhatsAppIndexes,
+  isWhatsAppProductionEnabled,
+  whatsappConversations,
+  whatsappJobs,
+  whatsappMessages,
+  whatsappSettings,
+  whatsappStatus,
+} from "./modules/whatsapp/whatsapp-store";
+import { generateWhatsAppSupportReply } from "./modules/whatsapp/whatsapp-ai";
+
+const workerId = randomUUID();
+const authDir = path.resolve(process.env.WHATSAPP_AUTH_DIR || ".data/whatsapp-auth");
+const outboundIntervalMs = 2_000;
+const leaseCollection = db.collection<any>("whatsapp_worker_leases");
+let socket: any = null;
+let connected = false;
+let starting: Promise<void> | null = null;
+let reconnectTimer: NodeJS.Timeout | null = null;
+let reconnectAttempt = 0;
+let stopping = false;
+let sendingMessage = false;
+let processingAssistant = false;
+
+function textFromMessage(message: any): string {
+  return String(
+    message?.message?.conversation ||
+      message?.message?.extendedTextMessage?.text ||
+      message?.message?.imageMessage?.caption ||
+      message?.message?.videoMessage?.caption ||
+      "",
+  ).trim().slice(0, 4000);
+}
+
+function statusCodeFrom(error: any): number | undefined {
+  return error?.output?.statusCode || error?.statusCode;
+}
+
+async function writeStatus(values: Record<string, unknown>) {
+  await whatsappStatus.updateOne(
+    { _id: "main" },
+    { $set: { ...values, updatedAt: new Date() }, $setOnInsert: { createdAt: new Date() } },
+    { upsert: true },
+  );
+}
+
+async function storeIncoming(message: any) {
+  const remoteJid = String(message?.key?.remoteJid || "");
+  const providerMessageId = String(message?.key?.id || "");
+  if (!remoteJid.endsWith("@s.whatsapp.net") || !providerMessageId || message?.key?.fromMe) return;
+  const phone = remoteJid.split("@")[0].split(":")[0].replace(/\D/g, "");
+  const text = textFromMessage(message);
+  if (!phone || !text) return;
+
+  const createdAt = new Date(Number(message.messageTimestamp || Math.floor(Date.now() / 1000)) * 1000);
+  try {
+    await whatsappMessages.insertOne({
+      conversationId: phone,
+      providerMessageId,
+      direction: "inbound",
+      fromMe: false,
+      text,
+      createdAt,
+      aiGenerated: false,
+    });
+  } catch (error: any) {
+    if (error?.code === 11000) return;
+    throw error;
+  }
+
+  const lowerText = text.toLowerCase().trim();
+  const humanRequested = /^(موظف|موظفة|دعم بشري|كلم موظف|كلمني موظف|human|agent)$/i.test(lowerText);
+  await whatsappConversations.updateOne(
+    { phone },
+    {
+      $set: {
+        phone,
+        lastMessageAt: createdAt,
+        lastIncomingAt: createdAt,
+        lastMessagePreview: text.slice(0, 160),
+        ...(humanRequested ? { aiEnabled: false, automationPausedUntil: null, handoffRequested: true } : {}),
+      },
+      $inc: { unreadCount: 1 },
+      $setOnInsert: { createdAt, aiEnabled: true },
+    },
+    { upsert: true },
+  );
+
+  if (humanRequested) {
+    await whatsappMessages.updateOne(
+      { providerMessageId },
+      { $set: { handoffRequested: true } },
+    );
+    await enqueueWhatsAppMessage({
+      phone,
+      text: "وصل طلبك، وسيقوم أحد فريق خدمة العملاء بالرد عليك.",
+      kind: "support",
+      dedupeKey: `handoff:${providerMessageId}`,
+    });
+    return;
+  }
+
+  const settings = await whatsappSettings.findOne({ _id: "main" });
+  const conversation = await whatsappConversations.findOne({ phone });
+  const pauseUntil = conversation?.automationPausedUntil
+    ? new Date(conversation.automationPausedUntil).getTime()
+    : 0;
+  if (settings?.assistantEnabled && conversation?.aiEnabled !== false && pauseUntil <= Date.now()) {
+    await whatsappConversations.updateOne(
+      { phone, lastIncomingAt: createdAt },
+      { $set: { aiReplyDueAt: new Date(Date.now() + 5_000) } },
+    );
+  }
+}
+
+async function processDueAssistantReply() {
+  if (processingAssistant || !connected || !process.env.OPENAI_API_KEY) return;
+  processingAssistant = true;
+  try {
+    const settings = await whatsappSettings.findOne({ _id: "main" });
+    if (!settings?.assistantEnabled) return;
+
+    const now = new Date();
+    const conversation = await whatsappConversations.findOne(
+      {
+        aiEnabled: { $ne: false },
+        aiReplyDueAt: { $lte: now },
+        $or: [
+          { automationPausedUntil: { $exists: false } },
+          { automationPausedUntil: null },
+          { automationPausedUntil: { $lte: now } },
+        ],
+      },
+      { sort: { aiReplyDueAt: 1 } },
+    );
+    if (!conversation?.phone || !conversation.lastIncomingAt) return;
+
+    const lastIncomingAt = new Date(conversation.lastIncomingAt);
+    const result = await generateWhatsAppSupportReply(conversation.phone);
+    const stillEligible = await whatsappConversations.findOne({
+      _id: conversation._id,
+      lastIncomingAt,
+      aiEnabled: { $ne: false },
+      aiReplyDueAt: { $exists: true },
+      $or: [
+        { automationPausedUntil: { $exists: false } },
+        { automationPausedUntil: null },
+        { automationPausedUntil: { $lte: new Date() } },
+      ],
+    });
+    if (!stillEligible) return;
+
+    await enqueueWhatsAppMessage({
+      phone: conversation.phone,
+      text: result.reply,
+      kind: "support",
+      dedupeKey: `ai:${conversation.phone}:${lastIncomingAt.getTime()}`,
+      metadata: { aiGenerated: true, handoff: result.handoff },
+    });
+    await whatsappConversations.updateOne(
+      { _id: conversation._id, lastIncomingAt },
+      {
+        $set: {
+          aiReplyDueAt: null,
+          aiLastRepliedAt: new Date(),
+          ...(result.handoff ? { aiEnabled: false, handoffRequested: true } : {}),
+        },
+      },
+    );
+  } catch (error: any) {
+    console.error("[WhatsApp Worker] AI reply processing failed:", error?.message || "unknown error");
+  } finally {
+    processingAssistant = false;
+  }
+}
+
+async function startWhatsAppSocket(): Promise<void> {
+  if (stopping || starting || socket) return starting || Promise.resolve();
+
+  starting = (async () => {
+    await fs.mkdir(authDir, { recursive: true, mode: 0o700 });
+    await fs.chmod(authDir, 0o700).catch(() => {});
+    const { state, saveCreds } = await useMultiFileAuthState(authDir);
+    await writeStatus({ connection: "connecting", qr: null, lastError: null, workerId });
+
+    const nextSocket = makeWASocket({
+      auth: state,
+      markOnlineOnConnect: false,
+      syncFullHistory: false,
+      shouldSyncHistoryMessage: () => false,
+    });
+    socket = nextSocket;
+
+    nextSocket.ev.on("creds.update", () => {
+      void saveCreds().catch(() => {
+        void writeStatus({ lastError: "تعذر حفظ جلسة واتساب على القرص الدائم." });
+      });
+    });
+
+    nextSocket.ev.on("connection.update", (update: any) => {
+      if (update.qr) {
+        void writeStatus({
+          connection: "qr",
+          qr: update.qr,
+          qrExpiresAt: new Date(Date.now() + 60_000),
+          lastError: null,
+          workerId,
+        });
+      }
+
+      if (update.connection === "open") {
+        reconnectAttempt = 0;
+        connected = true;
+        void writeStatus({
+          connection: "connected",
+          qr: null,
+          qrExpiresAt: null,
+          phone: nextSocket.user?.id?.split(":")[0] || null,
+          connectedAt: new Date(),
+          lastError: null,
+          workerId,
+        });
+        console.log("[WhatsApp Worker] Connected");
+      }
+
+      if (update.connection === "close") {
+        connected = false;
+        if (socket === nextSocket) socket = null;
+        const code = statusCodeFrom(update.lastDisconnect?.error);
+        const loggedOut = code === DisconnectReason.loggedOut || code === DisconnectReason.forbidden;
+        void writeStatus({
+          connection: loggedOut ? "logged_out" : "disconnected",
+          qr: null,
+          qrExpiresAt: null,
+          connectedAt: null,
+          lastError: loggedOut ? "انتهت جلسة واتساب؛ يلزم ربط QR جديد." : "انقطع الاتصال؛ ستتم إعادة المحاولة.",
+          workerId,
+        });
+        if (!loggedOut && !stopping) scheduleReconnect();
+      }
+    });
+
+    nextSocket.ev.on("messages.upsert", ({ messages }: any) => {
+      for (const message of messages || []) {
+        void storeIncoming(message).catch((error) => {
+          console.error("[WhatsApp Worker] Could not store inbound message:", error?.message || "unknown error");
+        });
+      }
+    });
+  })()
+    .catch((error) => {
+      socket = null;
+      connected = false;
+      void writeStatus({
+        connection: "disconnected",
+        lastError: "تعذر تشغيل جلسة واتساب؛ تحقق من إعداد العامل.",
+        workerId,
+      });
+      console.error("[WhatsApp Worker] Socket startup failed:", error?.message || "unknown error");
+      scheduleReconnect();
+    })
+    .finally(() => {
+      starting = null;
+    });
+
+  return starting;
+}
+
+function scheduleReconnect() {
+  if (reconnectTimer || stopping) return;
+  reconnectAttempt += 1;
+  const delay = Math.min(60_000, 2_000 * 2 ** Math.min(reconnectAttempt - 1, 5));
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    void startWhatsAppSocket();
+  }, delay);
+}
+
+async function claimWorkerLease(): Promise<boolean> {
+  const now = new Date();
+  await leaseCollection.updateOne(
+    { _id: "baileys" },
+    { $setOnInsert: { owner: "", leaseUntil: new Date(0) } },
+    { upsert: true },
+  );
+  const result = await leaseCollection.updateOne(
+    { _id: "baileys", $or: [{ leaseUntil: { $lt: now } }, { owner: workerId }] },
+    { $set: { owner: workerId, leaseUntil: new Date(now.getTime() + 45_000), heartbeatAt: now } },
+  );
+  return result.modifiedCount === 1;
+}
+
+async function recordOutbound(job: any, providerMessageId: string) {
+  const createdAt = new Date();
+  const loggedText = job.kind === "otp" ? "تم إرسال رمز الدخول عبر واتساب." : job.text;
+  await whatsappMessages.insertOne({
+    conversationId: job.phone,
+    providerMessageId: providerMessageId ? `out:${providerMessageId}` : `out:${job.dedupeKey}`,
+    direction: "outbound",
+    fromMe: true,
+    text: loggedText,
+    kind: job.kind,
+    createdAt,
+    aiGenerated: job.kind === "support" && job.metadata?.aiGenerated === true,
+  }).catch((error: any) => {
+    if (error?.code !== 11000) throw error;
+  });
+  await whatsappConversations.updateOne(
+    { phone: job.phone },
+    {
+      $set: { phone: job.phone, lastMessageAt: createdAt, lastMessagePreview: loggedText.slice(0, 160) },
+      $setOnInsert: { createdAt, aiEnabled: true },
+    },
+    { upsert: true },
+  );
+}
+
+async function sendNextQueuedMessage() {
+  if (sendingMessage || !connected || !socket) return;
+  sendingMessage = true;
+  try {
+    const status = await whatsappStatus.findOne({ _id: "main" });
+    const lastAttemptAt = status?.lastMessageAttemptAt
+      ? new Date(status.lastMessageAttemptAt).getTime()
+      : status?.lastSentAt ? new Date(status.lastSentAt).getTime() : 0;
+    const waitMs = outboundIntervalMs - (Date.now() - lastAttemptAt);
+    if (waitMs > 0) return;
+
+    const now = new Date();
+    const result: any = await whatsappJobs.findOneAndUpdate(
+      { status: "queued", nextAttemptAt: { $lte: now } },
+      {
+        $set: { status: "processing", workerId, lockedUntil: new Date(now.getTime() + 120_000) },
+        $inc: { attempts: 1 },
+      },
+      { sort: { createdAt: 1 }, returnDocument: "after" },
+    );
+    const job = result?.value ?? result;
+    if (!job?._id) return;
+
+    try {
+      const attemptAt = new Date();
+      await writeStatus({ lastMessageAttemptAt: attemptAt, workerId });
+      const sent = await socket.sendMessage(`${job.phone}@s.whatsapp.net`, { text: job.text });
+      const providerMessageId = String(sent?.key?.id || "");
+      const sentAt = new Date();
+      await whatsappJobs.updateOne(
+        { _id: job._id, workerId, status: "processing" },
+        {
+          $set: { status: "sent", sentAt, providerMessageId },
+          $unset: { lockedUntil: "", lastError: "", ...(job.kind === "otp" ? { text: "" } : {}) },
+        },
+      );
+      await writeStatus({ lastSentAt: sentAt, lastMessageAttemptAt: sentAt, workerId });
+      await recordOutbound(job, providerMessageId);
+    } catch (error: any) {
+      const attempts = Number(job.attempts || 1);
+      const canRetry = attempts < Number(job.maxAttempts || 3);
+      await whatsappJobs.updateOne(
+        { _id: job._id, workerId, status: "processing" },
+        {
+          $set: {
+            status: canRetry ? "queued" : "failed",
+            nextAttemptAt: new Date(Date.now() + Math.min(60_000, 2_000 * 2 ** attempts)),
+            lastError: "تعذر إرسال الرسالة عبر واتساب.",
+          },
+          $unset: { lockedUntil: "", workerId: "" },
+        },
+      );
+      console.error("[WhatsApp Worker] Message send failed:", error?.message || "unknown error");
+    }
+  } finally {
+    sendingMessage = false;
+  }
+}
+
+async function main() {
+  if (!isWhatsAppProductionEnabled()) {
+    throw new Error("Set NODE_ENV=production and WHATSAPP_SEND_ENABLED=true before starting the WhatsApp worker");
+  }
+  if (!process.env.MONGODB_URI) throw new Error("MONGODB_URI is required for the WhatsApp worker");
+  await connectToMongo();
+  await ensureWhatsAppIndexes();
+
+  const acquired = await claimWorkerLease();
+  if (!acquired) throw new Error("Another WhatsApp worker already owns the session lease");
+
+  await whatsappJobs.updateMany(
+    { status: "processing", lockedUntil: { $lt: new Date() } },
+    {
+      $set: {
+        status: "needs_review",
+        lastError: "توقفت المحاولة قبل تأكيد حالة الإرسال؛ راجعها قبل إعادة المحاولة.",
+      },
+      $unset: { lockedUntil: "", workerId: "" },
+    },
+  );
+  await writeStatus({
+    connection: "connecting",
+    workerId,
+    workerHeartbeatAt: new Date(),
+    aiConfigured: Boolean(process.env.OPENAI_API_KEY),
+  });
+  await startWhatsAppSocket();
+
+  setInterval(() => {
+    void claimWorkerLease().then((ok) => {
+      if (!ok) {
+        console.error("[WhatsApp Worker] Session lease was lost; stopping to prevent duplicate sends.");
+        void shutdown();
+      } else {
+        void writeStatus({ workerHeartbeatAt: new Date(), workerId });
+      }
+    }).catch((error) => {
+      console.error("[WhatsApp Worker] Lease update failed:", error?.message || "unknown error");
+      void shutdown();
+    });
+  }, 15_000);
+
+  setInterval(() => {
+    void sendNextQueuedMessage().catch((error) => {
+      console.error("[WhatsApp Worker] Queue processing failed:", error?.message || "unknown error");
+    });
+  }, 500);
+
+  setInterval(() => {
+    void processDueAssistantReply();
+  }, 1_000);
+
+  console.log("[WhatsApp Worker] Ready; one outbound message will be sent at least every two seconds.");
+}
+
+async function shutdown() {
+  if (stopping) return;
+  stopping = true;
+  if (reconnectTimer) clearTimeout(reconnectTimer);
+  try {
+    socket?.end?.(new Error("Worker shutting down"));
+  } catch {}
+  await leaseCollection.updateOne(
+    { _id: "baileys", owner: workerId },
+    { $set: { owner: "", leaseUntil: new Date(0), heartbeatAt: new Date() } },
+  ).catch(() => {});
+  await writeStatus({ connection: "disconnected", qr: null, workerId, workerHeartbeatAt: new Date() }).catch(() => {});
+}
+
+process.on("SIGTERM", () => { void shutdown().finally(() => process.exit(0)); });
+process.on("SIGINT", () => { void shutdown().finally(() => process.exit(0)); });
+process.on("uncaughtException", (error) => {
+  console.error("[WhatsApp Worker] Uncaught exception:", error.message);
+  void shutdown().finally(() => process.exit(1));
+});
+process.on("unhandledRejection", (reason: any) => {
+  console.error("[WhatsApp Worker] Unhandled rejection:", reason?.message || "unknown error");
+});
+
+void main().catch((error) => {
+  console.error("[WhatsApp Worker] Startup failed:", error?.message || "unknown error");
+  process.exit(1);
+});

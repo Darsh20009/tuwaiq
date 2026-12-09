@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { Link, useLocation } from "wouter";
+import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,6 +9,7 @@ import { Loader2, Eye, EyeOff, ArrowLeft, ChevronLeft } from "lucide-react";
 import { SiApple } from "react-icons/si";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { apiRequest } from "@/lib/queryClient";
+import { api } from "@shared/routes";
 import { useToast } from "@/hooks/use-toast";
 import { motion, AnimatePresence } from "framer-motion";
 
@@ -204,8 +206,13 @@ function AppleSignInButton() {
 
 export default function Login() {
   const [mode, setMode] = useState<"login" | "register">("login");
+  const [loginMethod, setLoginMethod] = useState<"password" | "whatsapp">("password");
+  const [whatsappOtpCode, setWhatsappOtpCode] = useState("");
+  const [whatsappOtpSent, setWhatsappOtpSent] = useState(false);
+  const [whatsappOtpBusy, setWhatsappOtpBusy] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const { login, register, isPending } = useAuth();
+  const queryClient = useQueryClient();
   const [, setLocation] = useLocation();
   const { toast } = useToast();
 
@@ -227,7 +234,13 @@ export default function Login() {
         if (digits.length > 5) formatted += ` ${digits.slice(5, 9)}`;
       }
       if (id === "reset-mobile") setResetData((p) => ({ ...p, mobile: formatted }));
-      else setFormData((p) => ({ ...p, mobile: formatted }));
+      else {
+        setFormData((p) => ({ ...p, mobile: formatted }));
+        if (id === "mobile") {
+          setWhatsappOtpSent(false);
+          setWhatsappOtpCode("");
+        }
+      }
     } else if (id === "reset-code") {
       setResetData((p) => ({ ...p, code: value.replace(/\D/g, "").slice(0, 6) }));
     } else {
@@ -248,6 +261,49 @@ export default function Login() {
       const user = await login({ mobile: formData.mobile, password: formData.password });
       if (user) redirectAfterAuth(user.role);
     } catch {}
+  };
+
+  const handleRequestWhatsAppOtp = async () => {
+    setWhatsappOtpBusy(true);
+    try {
+      const response = await fetch("/api/auth/request-whatsapp-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ mobile: formData.mobile }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.message || "تعذر إرسال رمز واتساب.");
+      setWhatsappOtpSent(true);
+      toast({ title: "تم طلب الرمز", description: payload.message || "إذا كان الرقم مرتبطًا بحساب، سيصلك رمز الدخول على واتساب." });
+    } catch (error: any) {
+      toast({ title: "تعذر إرسال الرمز", description: error.message || "حاول لاحقًا.", variant: "destructive" });
+    } finally {
+      setWhatsappOtpBusy(false);
+    }
+  };
+
+  const handleVerifyWhatsAppOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setWhatsappOtpBusy(true);
+    try {
+      const response = await fetch("/api/auth/verify-whatsapp-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ mobile: formData.mobile, code: whatsappOtpCode }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.message || "رقم الجوال أو الرمز غير صحيح.");
+      queryClient.setQueryData([api.auth.me.path], payload);
+      sessionStorage.setItem("biometric_just_logged_in", "true");
+      toast({ title: "تم تسجيل الدخول بنجاح", description: `مرحباً بك، ${payload.name || ""}` });
+      redirectAfterAuth(payload.role);
+    } catch (error: any) {
+      toast({ title: "تعذر تسجيل الدخول", description: error.message || "تحقق من الرمز وحاول مرة أخرى.", variant: "destructive" });
+    } finally {
+      setWhatsappOtpBusy(false);
+    }
   };
 
   const handleRegister = async (e: React.FormEvent) => {
@@ -385,11 +441,11 @@ export default function Login() {
                   <div className="relative my-5">
                     <div className="absolute inset-0 flex items-center"><span className="w-full border-t border-gray-200" /></div>
                     <div className="relative flex justify-center">
-                      <span className="bg-white px-3 text-xs text-gray-400" style={{ fontFamily: "Cairo, Tajawal, sans-serif" }}>أو بالجوال وكلمة المرور</span>
+                      <span className="bg-white px-3 text-xs text-gray-400" style={{ fontFamily: "Cairo, Tajawal, sans-serif" }}>أو باستخدام رقم الجوال</span>
                     </div>
                   </div>
 
-                  <form onSubmit={handleLogin} className="space-y-4">
+                  <form onSubmit={loginMethod === "password" ? handleLogin : handleVerifyWhatsAppOtp} className="space-y-4">
                     <div>
                       <label className={labelCls}>رقم الجوال</label>
                       <div className="relative">
@@ -406,27 +462,52 @@ export default function Login() {
                       </div>
                     </div>
 
-                    <div>
-                      <label className={labelCls}>كلمة المرور</label>
-                      <div className="relative">
-                        <Input
-                          id="password" type={showPassword ? "text" : "password"}
-                          className={inputCls}
-                          value={formData.password} onChange={handleInputChange} required
-                          autoComplete="current-password"
-                          data-testid="input-password"
-                        />
-                        <button
-                          type="button"
-                          className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition-colors"
-                          onClick={() => setShowPassword(!showPassword)}
-                        >
-                          {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                        </button>
+                    {loginMethod === "password" ? (
+                      <div>
+                        <label className={labelCls}>كلمة المرور</label>
+                        <div className="relative">
+                          <Input
+                            id="password" type={showPassword ? "text" : "password"}
+                            className={inputCls}
+                            value={formData.password} onChange={handleInputChange} required
+                            autoComplete="current-password"
+                            data-testid="input-password"
+                          />
+                          <button
+                            type="button"
+                            className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition-colors"
+                            onClick={() => setShowPassword(!showPassword)}
+                          >
+                            {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                          </button>
+                        </div>
                       </div>
-                    </div>
+                    ) : (
+                      <div className="space-y-3">
+                        <Button type="button" variant="outline" className="w-full" onClick={handleRequestWhatsAppOtp} disabled={whatsappOtpBusy || !formData.mobile.trim()}>
+                          {whatsappOtpBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : whatsappOtpSent ? "إعادة إرسال رمز واتساب" : "إرسال رمز واتساب"}
+                        </Button>
+                        {whatsappOtpSent && (
+                          <div>
+                            <label className={labelCls} htmlFor="whatsapp-login-code">رمز الدخول</label>
+                            <Input
+                              id="whatsapp-login-code"
+                              inputMode="numeric"
+                              autoComplete="one-time-code"
+                              maxLength={6}
+                              dir="ltr"
+                              className={`${inputCls} text-left tracking-[0.4em]`}
+                              value={whatsappOtpCode}
+                              onChange={(event) => setWhatsappOtpCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                              required
+                            />
+                            <p className="mt-1 text-xs text-muted-foreground">إذا كان الرقم مرتبطًا بحساب نشط، يصل الرمز إلى واتساب المسجل.</p>
+                          </div>
+                        )}
+                      </div>
+                    )}
 
-                    <div className="flex justify-end">
+                    {loginMethod === "password" && <div className="flex justify-end">
                       <Dialog>
                         <DialogTrigger asChild>
                           <button type="button" className="text-xs text-gray-400 hover:text-primary transition-colors" data-testid="button-forgot-password">
@@ -474,16 +555,28 @@ export default function Login() {
                           </form>
                         </DialogContent>
                       </Dialog>
-                    </div>
+                    </div>}
+
+                    <button
+                      type="button"
+                      className="w-full text-xs font-semibold text-primary hover:underline"
+                      onClick={() => {
+                        setLoginMethod((current) => current === "password" ? "whatsapp" : "password");
+                        setWhatsappOtpSent(false);
+                        setWhatsappOtpCode("");
+                      }}
+                    >
+                      {loginMethod === "password" ? "الدخول برمز يُرسل عبر واتساب" : "الدخول بكلمة المرور"}
+                    </button>
 
                     <button
                       type="submit"
-                      disabled={isPending}
+                      disabled={isPending || (loginMethod === "whatsapp" && (!whatsappOtpSent || whatsappOtpCode.length !== 6 || whatsappOtpBusy))}
                       className="w-full h-11 rounded-xl text-white font-bold text-sm transition-all duration-200 hover:opacity-90 hover:shadow-lg active:scale-[0.98] flex items-center justify-center gap-2"
                       style={{ background: "linear-gradient(135deg, hsl(152 42% 32%) 0%, hsl(152 42% 24%) 100%)", boxShadow: "0 4px 20px hsl(152 42% 28% / 0.4)" }}
                       data-testid="button-login"
                     >
-                      {isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "دخول"}
+                      {isPending || whatsappOtpBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : loginMethod === "whatsapp" ? "تحقق ودخول" : "دخول"}
                     </button>
 
                   </form>
