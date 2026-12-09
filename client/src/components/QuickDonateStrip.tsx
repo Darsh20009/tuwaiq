@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
-import { Zap } from "lucide-react";
+import { ArrowLeft, Heart, Zap } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import type { ManagedService } from "@/lib/serviceCatalog";
+import { cn } from "@/lib/utils";
 
 interface Props {
   onAmountSelect?: (amount: number, serviceSlug: string) => void;
@@ -11,7 +12,7 @@ interface Props {
 
 export function QuickDonateStrip({ onAmountSelect, defaultService = "general" }: Props) {
   const [activeService, setActiveService] = useState(defaultService);
-  const { data: services = [] } = useQuery<ManagedService[]>({
+  const { data: services = [], isLoading } = useQuery<ManagedService[]>({
     queryKey: ["/api/services"],
     queryFn: async () => {
       const response = await fetch("/api/services");
@@ -19,7 +20,7 @@ export function QuickDonateStrip({ onAmountSelect, defaultService = "general" }:
     },
     staleTime: 30_000,
   });
-  const quickServices = [
+  const quickServices = useMemo(() => [
     { id: "general", label: "تبرع عام", slug: "", amounts: [15, 50, 100, 200, 500, 1000] },
     ...services.map((service) => ({
       id: service.slug,
@@ -27,100 +28,49 @@ export function QuickDonateStrip({ onAmountSelect, defaultService = "general" }:
       slug: service.slug,
       amounts: service.amounts?.length ? service.amounts : [15, 50, 100, 200, 500],
     })),
-  ];
+  ], [services]);
   const selected = quickServices.find((service) => service.id === activeService) || quickServices[0];
-  const amounts = selected.amounts;
-  const serviceSlug = selected.slug;
 
   useEffect(() => {
     if (!quickServices.some((service) => service.id === activeService)) setActiveService("general");
-  }, [activeService, services]);
+  }, [activeService, quickServices]);
 
-  const donateLink = (a: number) =>
-    serviceSlug
-      ? `/donate?amount=${a}&service=${encodeURIComponent(serviceSlug)}`
-      : `/donate?amount=${a}`;
+  const donateLink = (amount?: number) => {
+    const params = new URLSearchParams();
+    if (amount) params.set("amount", String(amount));
+    if (selected.slug) params.set("service", selected.slug);
+    return `/donate${params.size ? `?${params.toString()}` : ""}`;
+  };
 
   return (
-    <div className="bg-white border-b" style={{ borderColor: "hsl(35 20% 84%)" }} dir="rtl">
-      <div className="container mx-auto px-4 py-3 flex flex-col gap-2.5">
-
-        {/* Row 1 – label + service tabs */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1.5 text-sm font-bold shrink-0 ml-1" style={{ color: "hsl(152 42% 28%)" }}>
-            <Zap className="w-4 h-4" />
-            <span className="hidden sm:inline">تبرع سريع:</span>
+    <section className="border-y border-[#e7e2d6] bg-[#fffefa]" dir="rtl" aria-label="تبرع سريع">
+      <div className="mx-auto max-w-6xl px-4 py-4 md:px-6">
+        <div className="flex flex-col gap-4 md:flex-row md:items-center">
+          <div className="flex shrink-0 items-center gap-3 md:w-40">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#e7f0e9] text-[#245641]"><Zap className="h-4 w-4" /></span>
+            <div><p className="text-sm font-black text-[#254638]">عطاء سريع</p><p className="text-[11px] text-[#8b8e83]">اختر المبلغ وابدأ</p></div>
           </div>
-          {quickServices.map(s => (
-            <button
-              key={s.id}
-              onClick={() => setActiveService(s.id)}
-              className="px-3 py-1 text-xs font-bold rounded-full border transition-all duration-150"
-              style={
-                activeService === s.id
-                  ? { backgroundColor: "hsl(152 42% 28%)", color: "white", borderColor: "hsl(152 42% 28%)" }
-                  : { backgroundColor: "white", color: "hsl(152 42% 36%)", borderColor: "hsl(152 42% 72%)" }
-              }
-              data-testid={`button-service-tab-${s.id}`}
-            >
-              {s.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Row 2 – amount buttons */}
-        <div className="flex flex-wrap items-center gap-2">
-          {amounts.map((a) => {
-            const inner = (
-              <button
-                className="px-3.5 py-1.5 text-sm font-bold rounded-lg border-2 transition-all duration-150 hover:shadow-sm flex flex-col items-center leading-tight"
-                style={{ borderColor: "hsl(152 42% 72%)", color: "hsl(152 42% 28%)", backgroundColor: "white" }}
-                onMouseOver={e => {
-                  const b = e.currentTarget as HTMLButtonElement;
-                  b.style.backgroundColor = "hsl(152 42% 28%)";
-                  b.style.color = "white";
-                }}
-                onMouseOut={e => {
-                  const b = e.currentTarget as HTMLButtonElement;
-                  b.style.backgroundColor = "white";
-                  b.style.color = "hsl(152 42% 28%)";
-                }}
-                onClick={onAmountSelect ? () => onAmountSelect(a, serviceSlug) : undefined}
-                data-testid={`button-quick-${activeService}-${a}`}
-              >
-                <span>{a.toLocaleString("ar-SA")} ر.س</span>
-              </button>
-            );
-
-            return onAmountSelect ? (
-              <div key={a}>{inner}</div>
-            ) : (
-              <Link key={a} href={donateLink(a)}>{inner}</Link>
-            );
-          })}
-
-          {onAmountSelect ? (
-            <button
-              className="px-4 py-1.5 text-sm font-bold rounded-lg text-white transition-all hover:shadow-md hover:opacity-90"
-              style={{ backgroundColor: "hsl(28 44% 59%)" }}
-              onClick={() => onAmountSelect(0, serviceSlug)}
-              data-testid="button-custom-amount"
-            >
-              مبلغ آخر
-            </button>
-          ) : (
-            <Link href={serviceSlug ? `/donate?service=${encodeURIComponent(serviceSlug)}` : "/donate"}>
-              <button
-                className="px-4 py-1.5 text-sm font-bold rounded-lg text-white transition-all hover:shadow-md hover:opacity-90"
-                style={{ backgroundColor: "hsl(28 44% 59%)" }}
-                data-testid="button-custom-amount"
-              >
-                مبلغ آخر
-              </button>
-            </Link>
-          )}
+          <div className="min-w-0 flex-1">
+            <div className="mb-3 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="وجهة التبرع">
+              {isLoading && quickServices.length === 1 ? [0, 1].map((item) => <span key={item} className="h-8 w-20 shrink-0 animate-pulse rounded-full bg-[#efeee7]" />) : quickServices.map((service) => (
+                <button key={service.id} type="button" role="tab" aria-selected={activeService === service.id} onClick={() => setActiveService(service.id)} className={cn("h-8 shrink-0 rounded-full border px-3.5 text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a98652]", activeService === service.id ? "border-[#245641] bg-[#245641] text-white" : "border-[#e4e0d6] bg-transparent text-[#6f796f] hover:border-[#a7b9a8] hover:bg-[#f5f6ef]") } data-testid={`button-service-tab-${service.id}`}>
+                  {service.label}
+                </button>
+              ))}
+            </div>
+            <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {selected.amounts.map((amount) => (
+                onAmountSelect ? <button key={amount} type="button" onClick={() => onAmountSelect(amount, selected.slug)} className="group min-w-[82px] rounded-xl border border-[#d9e2d7] bg-[#f8faf6] px-3 py-2 text-center transition hover:border-[#245641] hover:bg-[#245641] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a98652]" data-testid={`button-quick-${activeService}-${amount}`}>
+                  <span className="block text-sm font-black tabular-nums text-[#245641] group-hover:text-white">{amount.toLocaleString("ar-SA")}</span><span className="text-[10px] font-bold text-[#8b9188] group-hover:text-white/70">ريال</span>
+                </button> : <Link key={amount} href={donateLink(amount)} className="group min-w-[82px] rounded-xl border border-[#d9e2d7] bg-[#f8faf6] px-3 py-2 text-center transition hover:border-[#245641] hover:bg-[#245641] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a98652]" data-testid={`button-quick-${activeService}-${amount}`}>
+                  <span className="block text-sm font-black tabular-nums text-[#245641] group-hover:text-white">{amount.toLocaleString("ar-SA")}</span><span className="text-[10px] font-bold text-[#8b9188] group-hover:text-white/70">ريال</span>
+                </Link>
+              ))}
+              {onAmountSelect ? <button type="button" onClick={() => onAmountSelect(0, selected.slug)} className="inline-flex min-w-[108px] items-center justify-center gap-2 rounded-xl bg-[#b58b50] px-4 text-xs font-bold text-white transition hover:bg-[#9d733b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a98652]" data-testid="button-custom-amount"><Heart className="h-3.5 w-3.5" /> مبلغ آخر</button> : <Link href={donateLink()} className="inline-flex min-w-[108px] items-center justify-center gap-2 rounded-xl bg-[#b58b50] px-4 text-xs font-bold text-white transition hover:bg-[#9d733b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a98652]" data-testid="button-custom-amount"><Heart className="h-3.5 w-3.5" /> مبلغ آخر <ArrowLeft className="h-3 w-3" /></Link>}
+            </div>
+          </div>
         </div>
       </div>
-    </div>
+    </section>
   );
 }

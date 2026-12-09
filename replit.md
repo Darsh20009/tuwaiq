@@ -114,6 +114,12 @@ Preferred communication style: Simple, everyday language (Arabic).
 
 ## Employee System — Role-Based Dashboards
 
+### تسجيل الدخول الموحد
+- صفحة `/login` تستخدم رقم الجوال ورمز واتساب فقط؛ لا تعرض إنشاء حساب أو تسجيل دخول منفصلين.
+- بعد التحقق، يُطلب الاسم الكريم لإنشاء حساب جديد. الاسم ورقم الجوال مطلوبان في كل طلب تبرع.
+- لا تطلب الواجهة بريدًا إلكترونيًا من المتبرع؛ إشعارات التبرع وروابط الدفع الدورية تُرسل عبر واتساب.
+- الحساب الإداري المؤقت يستطيع بدء الجلسة برمز واتساب، لكن تظل واجهات الإدارة محجوبة حتى إكمال تغيير كلمة المرور الإلزامي.
+
 ### Roles & Dashboards
 | Role | Dashboard URL | Features |
 |------|--------------|---------|
@@ -129,7 +135,7 @@ Preferred communication style: Simple, everyday language (Arabic).
 2. System creates user account + generates setup token (48h expiry)
 3. Branded email sent to employee with setup link
 4. Employee visits `/setup-password?token=...` to set password
-5. Employee logs in with their email + new password
+5. Employee logs in with their registered Saudi mobile + WhatsApp OTP; temporary admin accounts still complete the required password-change screen before admin APIs unlock
 
 ### Employee IDs
 Format: `TQ-0001`, `TQ-0002`, etc.
@@ -239,8 +245,8 @@ server/
 - **`server/pdf.ts`**: Generates professional A4 Arabic PDFs using `pdfkit` + Amiri font
   - `generateCertificatePDF(opts)` — donation certificate with green header, verse, ornaments, stamp
   - `generateInvoicePDF(opts)` — formal invoice/receipt with table, payment details, totals
-- **Endpoint**: `POST /api/donations/:id/send-pdf` — accepts `{ email }`, generates both PDFs, emails as attachments
-- **`client/src/pages/PaymentResult.tsx`**: Success screen now shows email input for guest donors to receive their PDF documents without logging in
+- Legacy email endpoints remain for compatibility; the donor payment flow does not ask for or depend on email.
+- Confirmed donations send a WhatsApp receipt message to the required donor mobile number.
 
 ## WhatsApp Baileys — Render Worker
 - Owner chose Baileys for customer phone-login codes, confirmed-donation receipts, and inbound support replies, with a global outbound queue spacing messages by at least two seconds.

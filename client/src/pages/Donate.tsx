@@ -83,66 +83,63 @@ export default function Donate() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col" style={{ backgroundColor: "hsl(35 28% 97%)" }}>
+    <div className="flex min-h-[100dvh] flex-col bg-[#f6f5ef]">
       <Navbar />
 
       <main className="flex-1" dir="rtl">
 
         {/* ── Hero band ── */}
-        <div
-          className="py-10 md:py-16 relative overflow-hidden"
-          style={{ background: "linear-gradient(135deg, hsl(152 42% 26%) 0%, hsl(152 42% 36%) 100%)" }}
-        >
+        <section className="relative isolate overflow-hidden bg-[#194a3b] py-10 text-right md:py-[4.5rem]">
           <video
             src={donateBannerVideo}
             autoPlay
             muted
             loop
             playsInline
-            className="absolute inset-0 w-full h-full object-cover"
+            className="absolute inset-0 h-full w-full object-cover opacity-40"
           />
-          <div className="absolute inset-0" style={{ background: "rgba(0,0,0,0.52)" }} />
-          <div className="container mx-auto px-4 text-center relative z-10">
-            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-sm font-bold mb-5 border"
-              style={{ backgroundColor: "rgba(255,255,255,0.12)", borderColor: "rgba(255,255,255,0.25)", color: "white" }}
-            >
-              <Heart className="w-4 h-4" />
-              لكل تبرع أثر لا يُمحى
+          <div className="islamic-pattern absolute inset-0 opacity-60" />
+          <div className="absolute inset-0 bg-gradient-to-l from-[#123e32]/95 via-[#164537]/75 to-[#164537]/40" />
+          <div className="container relative z-10 mx-auto grid gap-8 px-4 md:grid-cols-[1fr_auto] md:items-end">
+            <div className="max-w-2xl">
+              <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3.5 py-1.5 text-xs font-bold text-[#f1d8a7] backdrop-blur-sm">
+                <Heart className="h-3.5 w-3.5" /> عطاء يترك أثراً
+              </div>
+              <h1 className="mb-3 text-4xl font-black leading-[1.2] tracking-tight text-white md:text-6xl">
+                اجعل عطاؤك <span className="text-[#e4c58e]">بداية أثر</span>
+              </h1>
+              <p className="max-w-xl text-sm leading-7 text-white/75 md:text-base">
+                اختر وجهة مساهمتك، وحدد المبلغ المناسب لك. كل خطوة تبدأ بنية طيبة.
+              </p>
+              <div className="mt-7 flex flex-wrap items-center gap-2.5">
+                <span className="text-xs font-semibold text-white/55">طرق الدفع المتاحة</span>
+                <div className="flex items-center rounded-lg bg-white px-3 py-1.5"><img src={madaVisaMcLogo} alt="مدى / Visa / Mastercard" className="h-5 object-contain" /></div>
+                <div className="flex items-center rounded-lg bg-white px-3 py-1.5"><img src={applePayLogo} alt="Apple Pay" className="h-5 object-contain" /></div>
+                <div className="flex items-center rounded-lg bg-white px-3 py-1.5"><img src={alRajhiLogo} alt="مصرف الراجحي" className="h-5 object-contain" /></div>
+              </div>
             </div>
-            <h1 className="text-3xl md:text-5xl font-black font-heading text-white mb-3 leading-tight">
-              اصنع فرقاً اليوم
-            </h1>
-            <p className="text-white/75 text-base md:text-lg max-w-lg mx-auto">
-              مساهمتك مهما كانت بسيطة، تصنع أثراً عظيماً في حياة المحتاجين
-            </p>
-
-            {/* Payment badges */}
-            <div className="flex flex-wrap items-center justify-center gap-3 mt-6">
-              <div className="flex items-center px-3 py-1.5 rounded-lg" style={{ backgroundColor: "white" }}>
-                <img src={madaVisaMcLogo} alt="مدى / Visa / Mastercard" className="h-6 object-contain" />
-              </div>
-              <div className="flex items-center px-3 py-1.5 rounded-lg" style={{ backgroundColor: "white" }}>
-                <img src={applePayLogo} alt="Apple Pay" className="h-6 object-contain" />
-              </div>
-              <div className="flex items-center px-3 py-1.5 rounded-lg" style={{ backgroundColor: "white" }}>
-                <img src={alRajhiLogo} alt="مصرف الراجحي" className="h-6 object-contain" />
-              </div>
+            <div className="hidden max-w-[230px] border-r border-white/20 pr-5 text-white/75 md:block">
+              <ShieldCheck className="mb-3 h-6 w-6 text-[#e4c58e]" />
+              <p className="text-sm font-bold text-white">بوابة التبرع</p>
+              <p className="mt-1 text-xs leading-5">جمعية طويق للخدمات الإنسانية</p>
+              <p className="mt-2 font-mono text-xs text-white/55" dir="ltr">1000820300</p>
             </div>
           </div>
-        </div>
+          <div className="absolute -bottom-24 -left-16 h-72 w-72 rounded-full border border-[#d9bd84]/20" />
+        </section>
 
         {/* ── Quick Donate Strip ── */}
         <QuickDonateStrip onAmountSelect={handleAmountSelect} />
 
         {/* ── Content ── */}
-        <div ref={cardRef} className="container mx-auto px-4 py-10 md:py-14">
-          <div className="grid grid-cols-1 lg:grid-cols-5 gap-8 max-w-5xl mx-auto">
+        <div ref={cardRef} className="container mx-auto px-4 py-8 md:py-12">
+          <div className="mx-auto grid max-w-6xl grid-cols-1 gap-7 lg:grid-cols-5 lg:gap-10">
 
             {/* Left: info (desktop only) */}
             <div className="hidden lg:flex lg:col-span-2 flex-col gap-6">
-              <div>
+              <div className="rounded-[1.5rem] border border-[#e7e2d6] bg-[#fffefa] p-6">
                 <p className="section-label mb-2">لماذا طويق؟</p>
-                <h2 className="text-2xl font-black font-heading mb-4 leading-tight" style={{ color: "hsl(210 22% 14%)" }}>
+                <h2 className="mb-4 text-2xl font-black font-heading leading-tight" style={{ color: "hsl(210 22% 14%)" }}>
                   ثقتكم أمانة<br />نحملها بمسؤولية
                 </h2>
                 <p className="text-sm leading-relaxed" style={{ color: "hsl(215 15% 42%)" }}>
@@ -156,7 +153,7 @@ export default function Donate() {
                 {BENEFITS.map((b, i) => (
                   <div
                     key={i}
-                    className="flex items-start gap-3 p-4 rounded-xl bg-white"
+                    className="flex items-start gap-3 rounded-2xl border border-[#e7e2d6] bg-[#fffefa] p-4 transition hover:border-[#cad9cb] hover:shadow-[0_10px_24px_rgba(41,56,44,.06)]"
                     style={{ border: "1px solid hsl(35 15% 88%)" }}
                   >
                     <div
@@ -175,14 +172,14 @@ export default function Donate() {
 
               {/* License info */}
               <div
-                className="p-4 rounded-xl text-xs leading-relaxed"
+                className="rounded-2xl p-4 text-xs leading-relaxed"
                 style={{ backgroundColor: "hsl(152 42% 95%)", border: "1px solid hsl(152 42% 84%)", color: "hsl(152 42% 28%)" }}
               >
                 <p className="font-bold mb-1">جمعية طويق للخدمات الإنسانية</p>
                 <p>رقم السجل: 1000820300</p>
                 <p>ترخيص: 6573 — المقر: الرياض</p>
                 <p className="mt-2">
-                  <Link href="/bank-transfer" className="underline font-bold">التحويل البنكي المباشر ←</Link>
+                  <Link href="/bank-transfer" className="inline-flex items-center gap-1 font-bold underline">التحويل البنكي المباشر <span aria-hidden="true">←</span></Link>
                 </p>
               </div>
             </div>

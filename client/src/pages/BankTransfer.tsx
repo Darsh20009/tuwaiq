@@ -17,6 +17,7 @@ import bankAlbiladLogo from "@assets/image_1774519559474.png";
 import anbLogo from "@assets/image_1774519613573.png";
 import { useToast } from "@/hooks/use-toast";
 import { useSEO } from "@/hooks/use-seo";
+import { isValidSaudiMobile } from "@/lib/phone";
 
 const DONATION_TYPES = [
   { value: "water", label: "سقيا الماء" },
@@ -49,7 +50,6 @@ export default function BankTransfer() {
   const [formData, setFormData] = useState({
     donorName: initialDonorName,
     donorPhone: user?.mobile || "",
-    donorEmail: (user as any)?.email || "",
     amount: initialAmount,
     type: initialType,
     bankName: initialBankName,
@@ -66,7 +66,6 @@ export default function BankTransfer() {
         ...prev,
         donorName: prev.donorName || user.name || "",
         donorPhone: prev.donorPhone || (user as any).mobile || "",
-        donorEmail: prev.donorEmail || (user as any).email || "",
       }));
     }
   }, [user]);
@@ -83,7 +82,7 @@ export default function BankTransfer() {
     mutationFn: async (data: { formData: typeof formData, file: File }) => {
       const selectedService = publishedServices.find((s) => s.slug === data.formData.type);
       const submitFormData = new FormData();
-      submitFormData.append('donorName', data.formData.donorName || 'فاعل خير');
+      submitFormData.append('donorName', data.formData.donorName);
       submitFormData.append('donorPhone', data.formData.donorPhone);
       submitFormData.append('amount', data.formData.amount);
       submitFormData.append('type', selectedService?.slug || 'general');
@@ -134,11 +133,20 @@ export default function BankTransfer() {
   
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+
+    if (formData.donorName.trim().length < 2) {
+      toast({
+        title: "الاسم مطلوب",
+        description: "يرجى إدخال الاسم الكريم لإتمام طلب التحويل.",
+        variant: "destructive"
+      });
+      return;
+    }
     
-    if (formData.donorPhone.replace(/\D/g, "").length < 9) {
+    if (!isValidSaudiMobile(formData.donorPhone)) {
       toast({
         title: "رقم الجوال مطلوب",
-        description: "يرجى إدخال رقم جوال صحيح (واتساب) لإرسال تأكيد التحويل والإيصال",
+        description: "يرجى إدخال رقم جوال سعودي صحيح مرتبط بواتساب.",
         variant: "destructive"
       });
       return;
@@ -344,9 +352,10 @@ export default function BankTransfer() {
                   <form onSubmit={handleSubmit} className="space-y-6">
                     <div className="grid grid-cols-2 gap-4">
                       <div className="space-y-2">
-                        <Label htmlFor="donorName">اسم المتبرع</Label>
+                        <Label htmlFor="donorName">الاسم الكريم *</Label>
                         <Input
                           id="donorName"
+                          required
                           value={formData.donorName}
                           onChange={(e) => setFormData(prev => ({ ...prev, donorName: e.target.value }))}
                           placeholder="الاسم الكريم"

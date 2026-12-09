@@ -20,6 +20,7 @@ import { useState, useRef, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import { useSEO } from "@/hooks/use-seo";
+import { isValidSaudiMobile } from "@/lib/phone";
 import { getServiceIcon, getServiceTheme, type ManagedService } from "@/lib/serviceCatalog";
 
 const SERVICES_DETAILS: Record<string, any> = {
@@ -241,14 +242,10 @@ export default function ServiceDetail() {
   const [donorName, setDonorName] = useState("");
   const [donorPhone, setDonorPhone] = useState("");
   const [phoneError, setPhoneError] = useState("");
-  const [donorEmail] = useState("");
   const [nameError, setNameError] = useState("");
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [receiptPreview, setReceiptPreview] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [createdTransferId, setCreatedTransferId] = useState<string | null>(null);
-  const [pdfEmail, setPdfEmail] = useState("");
-  const [pdfSent, setPdfSent] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useSEO({
@@ -363,12 +360,12 @@ export default function ServiceDetail() {
   };
 
   const handleProceedToMethod = () => {
-    if (!donorName.trim()) {
-      setNameError("الاسم مطلوب");
+    if (donorName.trim().length < 2) {
+      setNameError("يرجى إدخال الاسم الكريم");
       return;
     }
     setNameError("");
-    if (donorPhone.replace(/\D/g, "").length < 9) {
+    if (!isValidSaudiMobile(donorPhone)) {
       setPhoneError("يرجى إدخال رقم جوال صحيح (واتساب) لإرسال الإيصال");
       return;
     }
@@ -396,7 +393,7 @@ export default function ServiceDetail() {
           amount: finalAmount,
           type: slug,
           serviceId: catalogService?.id,
-          donorName: donorName || "فاعل خير",
+          donorName,
           donorPhone,
           paymentMethod: "online",
           gateway: "rajhi",
@@ -427,9 +424,8 @@ export default function ServiceDetail() {
       formData.append("amount", String(finalAmount));
       formData.append("type", slug);
       if (catalogService?.id) formData.append("serviceId", catalogService.id);
-      formData.append("donorName", donorName || "فاعل خير");
+      formData.append("donorName", donorName);
       formData.append("donorPhone", donorPhone);
-      formData.append("donorEmail", donorEmail);
       formData.append("bankName", service.bank.name);
       formData.append("transferDate", new Date().toISOString());
       formData.append("file", receiptFile);
@@ -440,42 +436,12 @@ export default function ServiceDetail() {
       });
       const data = await res.json();
       if (res.ok) {
-        setCreatedTransferId(String(data.id));
-        if (donorEmail) setPdfEmail(donorEmail);
         setPayStep("success");
       } else {
         toast({ title: "خطأ", description: data.message || "فشل إرسال الطلب", variant: "destructive" });
       }
     } catch {
       toast({ title: "خطأ", description: "تعذر الاتصال بالخادم", variant: "destructive" });
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleSendReceipt = async () => {
-    if (!pdfEmail || !pdfEmail.includes("@")) {
-      toast({ title: "خطأ", description: "يرجى إدخال بريد إلكتروني صحيح", variant: "destructive" });
-      return;
-    }
-    if (!createdTransferId) return;
-    setIsSubmitting(true);
-    try {
-      const res = await fetch(`/api/bank-transfers/${createdTransferId}/send-receipt`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: pdfEmail, donorName }),
-        credentials: "include",
-      });
-      const data = await res.json();
-      if (res.ok) {
-        setPdfSent(true);
-        toast({ title: "✅ تم الإرسال", description: "وصل إيصال الاستلام إلى بريدك الإلكتروني" });
-      } else {
-        toast({ title: "خطأ", description: data.message, variant: "destructive" });
-      }
-    } catch {
-      toast({ title: "خطأ", description: "تعذر إرسال البريد", variant: "destructive" });
     } finally {
       setIsSubmitting(false);
     }
@@ -491,9 +457,6 @@ export default function ServiceDetail() {
     setNameError("");
     setReceiptFile(null);
     setReceiptPreview(null);
-    setCreatedTransferId(null);
-    setPdfEmail("");
-    setPdfSent(false);
     setPayMethod("card");
   };
 

@@ -37,7 +37,7 @@ function rateLimitOtp(key: string) {
 
 function normalizeSaudiLoginMobile(value: unknown) {
   const mobile = normalizeMobileNumber(value);
-  return /^\d{9}$/.test(mobile) ? mobile : null;
+  return /^5\d{8}$/.test(mobile) ? mobile : null;
 }
 
 function userMobileQuery(mobile: string) {
@@ -77,6 +77,7 @@ export function registerWhatsAppRoutes(app: Express, requireRole: (...roles: str
   };
 
   app.post("/api/auth/request-whatsapp-otp", productionEnabled, async (req: Request, res) => {
+    try {
     const mobile = normalizeSaudiLoginMobile(req.body?.mobile);
     if (!mobile) return res.status(400).json({ message: "رقم الجوال غير صحيح." });
     const rateKey = `${req.ip || "unknown"}:${mobile}`;
@@ -91,7 +92,7 @@ export function registerWhatsAppRoutes(app: Express, requireRole: (...roles: str
     }
 
     const user = await UserModel.findOne(userMobileQuery(mobile));
-    if (user && ((user.status && user.status !== "active") || user.mustChangePassword)) {
+    if (user && user.status && user.status !== "active") {
       return res.json({ message: "إذا كان الرقم مؤهلاً للدخول، سيصلك رمز التحقق على واتساب." });
     }
 
@@ -136,9 +137,18 @@ export function registerWhatsAppRoutes(app: Express, requireRole: (...roles: str
     }
 
     res.json({ message: "تم إرسال رمز التحقق إلى واتساب الخاص بك." });
+    } catch (error: any) {
+      console.error("[WhatsApp OTP] Request failed:", error?.message || "unknown error");
+      if (!res.headersSent) {
+        res.status(503).json({
+          message: "تعذر إرسال رمز واتساب الآن. تأكد من اتصال واتساب وحاول مرة أخرى بعد قليل.",
+        });
+      }
+    }
   });
 
   app.post("/api/auth/verify-whatsapp-otp", async (req: Request, res) => {
+    try {
     const mobile = normalizeSaudiLoginMobile(req.body?.mobile);
     const code = typeof req.body?.code === "string" ? req.body.code.trim() : "";
     const requestedName = typeof req.body?.name === "string" ? req.body.name.trim() : "";
@@ -165,7 +175,8 @@ export function registerWhatsAppRoutes(app: Express, requireRole: (...roles: str
 
     let user = await UserModel.findOne(userMobileQuery(mobile));
 
-    if (!user) {
+    const needsName = !user || String(user.name || "").trim().length < 2;
+    if (needsName) {
       if (requestedName.length < 2) {
         // Keep the verified challenge alive for 10 minutes so the user can enter their name
         await whatsappOtpChallenges.updateOne(
@@ -186,15 +197,20 @@ export function registerWhatsAppRoutes(app: Express, requireRole: (...roles: str
         return res.status(409).json({ message: "انتهت صلاحية الرمز أو استُخدم من قبل." });
       }
 
-      user = await UserModel.create({
-        name: requestedName.slice(0, 120),
-        mobile,
-        phone: mobile,
-        role: "donor",
-        status: "active",
-        isPublicDonor: true,
-        verifiedFlag: true,
-      });
+      if (!user) {
+        user = await UserModel.create({
+          name: requestedName.slice(0, 120),
+          mobile,
+          phone: mobile,
+          role: "donor",
+          status: "active",
+          isPublicDonor: true,
+          verifiedFlag: true,
+        });
+      } else {
+        await UserModel.updateOne({ _id: user._id }, { $set: { name: requestedName.slice(0, 120) } });
+        user = await UserModel.findById(user._id);
+      }
     } else {
       const consumed = await whatsappOtpChallenges.updateOne(
         { _id: challenge._id, attempts: challenge.attempts, consumedAt: { $exists: false }, expiresAt: { $gt: now } },
@@ -203,7 +219,7 @@ export function registerWhatsAppRoutes(app: Express, requireRole: (...roles: str
       if (consumed.modifiedCount !== 1) {
         return res.status(409).json({ message: "انتهت صلاحية الرمز أو استُخدم من قبل." });
       }
-      if ((user.status && user.status !== "active") || user.mustChangePassword) {
+      if (user.status && user.status !== "active") {
         return res.status(401).json({ message: "تعذر إتمام تسجيل الدخول." });
       }
     }
@@ -215,6 +231,12 @@ export function registerWhatsAppRoutes(app: Express, requireRole: (...roles: str
         res.json(toPublicUser(user!));
       });
     });
+    } catch (error: any) {
+      console.error("[WhatsApp OTP] Verification failed:", error?.message || "unknown error");
+      if (!res.headersSent) {
+        res.status(503).json({ message: "تعذر إكمال التحقق الآن. أعد إرسال الرمز وحاول مرة أخرى." });
+      }
+    }
   });
 
   app.get("/api/admin/whatsapp/status", productionEnabled, adminOnly, async (_req, res) => {

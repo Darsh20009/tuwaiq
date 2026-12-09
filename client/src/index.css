@@ -368,3 +368,46 @@
   --sidebar-border: 220 18% 22%;
   --nav-bg: 220 22% 14%;
 }
+
+/* Donor journal — calm mineral tones with a restrained editorial rhythm. */
+.profile-journal {
+  isolation: isolate;
+  background-image:
+    radial-gradient(ellipse at 8% 14%, hsl(17 40% 88% / .18), transparent 29rem),
+    radial-gradient(ellipse at 96% 38%, hsl(170 18% 82% / .18), transparent 32rem);
+}
+
+.profile-journal h1,
+.profile-journal h2,
+.profile-journal h3 {
+  font-family: var(--font-heading), sans-serif;
+}
+
+.profile-orbit {
+  animation: profile-orbit-drift 24s ease-in-out infinite alternate;
+  pointer-events: none;
+}
+
+.profile-orbit-delay {
+  animation-delay: -9s;
+  animation-duration: 31s;
+}
+
+.profile-grain {
+  pointer-events: none;
+  background-image:
+    repeating-linear-gradient(0deg, transparent 0 5px, hsl(0 0% 100% / .025) 5px 6px),
+    repeating-linear-gradient(90deg, transparent 0 7px, hsl(0 0% 100% / .02) 7px 8px);
+}
+
+@keyframes profile-orbit-drift {
+  from { transform: translate3d(0, 0, 0); opacity: .65; }
+  to { transform: translate3d(12px, 8px, 0); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .profile-orbit,
+  .profile-orbit-delay {
+    animation: none;
+  }
+}

@@ -78,6 +78,10 @@ function resolveDirectSender(message: any): { conversationKey: string; replyJid:
   return null;
 }
 
+function isExplicitHumanHandoffRequest(text: string): boolean {
+  return /(?:أبغى|ابي|أبي|أريد|أحتاج|احتاج|ممكن|لو سمحت|خلني|أكلم|اكلم|تواصل|كلمني).{0,35}(?:موظف|موظفة|إنسان|انسان|شخص حقيقي|خدمة العملاء|الدعم البشري)|(?:موظف حقيقي|خدمة عملاء بشرية)/i.test(text);
+}
+
 function statusCodeFrom(error: any): number | undefined {
   return error?.output?.statusCode || error?.statusCode;
 }
@@ -135,6 +139,9 @@ async function storeIncoming(message: any) {
         lastMessageAt: createdAt,
         lastIncomingAt: createdAt,
         lastMessagePreview: text.slice(0, 160),
+        ...(isExplicitHumanHandoffRequest(text)
+          ? { handoffRequested: true, handoffRequestedAt: createdAt }
+          : {}),
       },
       $inc: { unreadCount: 1 },
       $setOnInsert: { createdAt, aiEnabled: true },
@@ -396,7 +403,7 @@ async function sendNextQueuedMessage() {
       const targetJid = typeof job.metadata?.replyJid === "string" && job.metadata.replyJid.includes("@")
         ? job.metadata.replyJid
         : `${job.phone}@s.whatsapp.net`;
-      const sent = await socket.sendMessage(targetJid, { text: job.text });
+      const sent = await socket.sendMessage(targetJid, { text: job.text, linkPreview: null });
       const providerMessageId = String(sent?.key?.id || "");
       const sentAt = new Date();
       await whatsappJobs.updateOne(

@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  Heart, Home, Mail, Send, CheckCircle2, Shield, Loader2, Phone, Clock, AlertTriangle
+  Heart, Home, CheckCircle2, Shield, Loader2, Phone, Clock, AlertTriangle, MessageCircle
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Link } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { useContactSettings } from "@/hooks/use-contact-settings";
@@ -26,10 +25,6 @@ export default function PaymentResult() {
   const donationId = params.get("id");
   const [donationData, setDonationData]   = useState<any>(null);
   const [fetching,     setFetching]       = useState(true);
-  const [guestEmail,   setGuestEmail]     = useState("");
-  const [pdfSending,   setPdfSending]     = useState(false);
-  const [pdfSent,      setPdfSent]        = useState(false);
-  const [pdfError,     setPdfError]       = useState("");
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const paymentConfirmed = donationData?.status === "confirmed"
     || donationData?.status === "success"
@@ -96,25 +91,6 @@ export default function PaymentResult() {
 
     return () => { if (pollRef.current) clearInterval(pollRef.current); };
   }, [donationId]);
-
-  const sendGuestPdf = async () => {
-    if (!donationId || !paymentConfirmed || !guestEmail || pdfSending) return;
-    setPdfSending(true);
-    setPdfError("");
-    try {
-      const res  = await fetch(`/api/donations/${donationId}/send-pdf`, {
-        method:  "POST",
-        headers: { "Content-Type": "application/json" },
-        body:    JSON.stringify({ email: guestEmail }),
-      });
-      const data = await res.json();
-      if (res.ok) setPdfSent(true);
-      else setPdfError(data.message || "حدث خطأ أثناء الإرسال");
-    } catch {
-      setPdfError("تعذر الاتصال بالخادم. يرجى المحاولة لاحقاً.");
-    }
-    setPdfSending(false);
-  };
 
   return (
     <div className="min-h-screen flex items-center justify-center px-4 py-10 bg-white" dir="rtl">
@@ -249,48 +225,16 @@ export default function PaymentResult() {
               «مَنْ فَرَّجَ عَنْ مُسْلِمٍ كُرْبَةً مِنْ كُرَبِ الدُّنْيَا فَرَّجَ اللَّهُ عَنْهُ كُرْبَةً مِنْ كُرَبِ يَوْمِ الْقِيَامَةِ»
             </p>
 
-            {/* PDF certificate email */}
+            {/* WhatsApp receipt confirmation */}
             {donationId && paymentConfirmed && (
               <div className="bg-emerald-50 border border-emerald-100 rounded-2xl p-4 space-y-3">
                 <div className="flex items-center gap-2">
-                  <Mail className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <p className="text-sm font-semibold text-emerald-800">احصل على شهادة تبرعك</p>
+                  <MessageCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <p className="text-sm font-semibold text-emerald-800">إيصال التبرع عبر واتساب</p>
                 </div>
                 <p className="text-xs text-emerald-700 leading-relaxed">
-                  أدخل بريدك الإلكتروني لاستلام شهادة التبرع بصيغة PDF.
+                  ستصلك رسالة تأكيد التبرع ورقم الإيصال على واتساب للرقم الذي أدخلته. ويمكنك الرجوع إلى تفاصيل تبرعاتك من حسابك.
                 </p>
-                {pdfSent ? (
-                  <div className="flex items-center gap-2 bg-white rounded-xl p-3 border border-emerald-100">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
-                    <p className="text-xs text-emerald-700 font-medium">تم إرسال الشهادة إلى بريدك ✓</p>
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    <div className="flex gap-2">
-                      <Input
-                        type="email"
-                        placeholder="example@email.com"
-                        value={guestEmail}
-                        onChange={e => setGuestEmail(e.target.value)}
-                        onKeyDown={e => e.key === "Enter" && sendGuestPdf()}
-                        className="text-sm h-10 bg-white border-emerald-200 focus:border-emerald-400 text-left"
-                        dir="ltr"
-                        data-testid="input-guest-email"
-                      />
-                      <button
-                        onClick={sendGuestPdf}
-                        disabled={pdfSending || !guestEmail}
-                        className="flex items-center gap-1.5 px-4 h-10 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-lg text-sm font-bold transition-colors shrink-0"
-                        data-testid="button-send-pdf-email"
-                      >
-                        {pdfSending
-                          ? <Loader2 className="w-4 h-4 animate-spin" />
-                          : <Send className="w-4 h-4" />}
-                      </button>
-                    </div>
-                    {pdfError && <p className="text-xs text-red-500">{pdfError}</p>}
-                  </div>
-                )}
               </div>
             )}
 

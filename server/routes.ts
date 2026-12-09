@@ -586,10 +586,14 @@ export async function registerRoutes(
     try {
       const { name, email } = req.body;
       const userId = (req.user as any).id;
-      
+      if (typeof name !== "string" || name.trim().length < 2) {
+        return res.status(400).json({ message: "الاسم الكريم مطلوب (حرفان على الأقل)." });
+      }
+      const profileUpdate: Record<string, unknown> = { name: name.trim(), updatedAt: new Date() };
+      if (typeof email === "string") profileUpdate.email = email;
       await usersCollection.updateOne(
         { _id: new ObjectId(String(userId)) },
-        { $set: { name, email, updatedAt: new Date() } }
+        { $set: profileUpdate }
       );
       
       const updatedUser = await storage.getUser(userId);
@@ -610,7 +614,7 @@ export async function registerRoutes(
       if (clean.startsWith("+966")) clean = clean.slice(4);
       if (clean.startsWith("966")) clean = clean.slice(3);
       if (clean.startsWith("0")) clean = clean.slice(1);
-      if (!/^\d{9}$/.test(clean)) return res.status(400).json({ message: "رقم الجوال غير صحيح (9 أرقام بعد كود الدولة)" });
+      if (!/^5\d{8}$/.test(clean)) return res.status(400).json({ message: "رقم الجوال السعودي يجب أن يبدأ بـ 5 ويتكون من 9 أرقام." });
 
       const existing = await storage.getUserByMobile(clean);
       const userId = (req.user as any).id;
@@ -637,18 +641,25 @@ export async function registerRoutes(
   // ==================== DONATION ROUTES ====================
   app.post(api.donations.create.path, async (req, res) => {
     try {
-      const { amount, type, donorName, paymentMethod, bankTransferPhoto } = req.body;
+      const { amount, type, donorName, donorPhone, paymentMethod, bankTransferPhoto } = req.body;
       const geideaRef = randomBytes(8).toString("hex");
       const userId = req.isAuthenticated() ? (req.user as any).id : undefined;
       const user = req.isAuthenticated() ? req.user as any : null;
 
-      // Auto-fill donor name from user profile if available
-      const finalDonorName = donorName || user?.name || "فاعل خير";
+      const finalDonorName = String(donorName || user?.name || "").trim();
+      const finalDonorPhone = normalizeMobileNumber(donorPhone || user?.mobile || user?.phone || "");
+      if (finalDonorName.length < 2) {
+        return res.status(400).json({ message: "الاسم الكريم مطلوب لإتمام التبرع." });
+      }
+      if (!/^5\d{8}$/.test(finalDonorPhone)) {
+        return res.status(400).json({ message: "رقم جوال سعودي صحيح مرتبط بواتساب مطلوب لإتمام التبرع." });
+      }
 
       const donation = await storage.createDonation({
         amount,
         type,
         donorName: finalDonorName,
+        donorPhone: finalDonorPhone,
         userId,
         geideaRef,
         paymentMethod: paymentMethod || "online",
@@ -663,14 +674,14 @@ export async function registerRoutes(
           await storage.updateBankDetails((req.user as any).id, req.body.bankName, req.body.iban);
         }
 
-        // Send confirmation email to donor
-        if (user?.email) {
-          const template = emailTemplates.donationReceived(finalDonorName, String(amount));
-          await sendEmail({
-            to: user.email,
-            subject: template.subject,
-            html: template.html
-          });
+        if (isWhatsAppEnabled()) {
+          enqueueWhatsAppMessage({
+            phone: finalDonorPhone,
+            text: `تم استلام طلب التبرع عبر التحويل البنكي بمبلغ ${amount} ريال. سيصلك تحديث بعد مراجعة الطلب.`,
+            kind: "receipt",
+            dedupeKey: `bank-transfer-received:${String(donation.id)}`,
+            metadata: { donationId: String(donation.id) },
+          }).catch((error) => console.error("[WhatsApp] Legacy transfer acknowledgment failed:", (error as Error).message));
         }
 
         // ── Notify admins of pending bank-transfer donation ──────────
@@ -1105,16 +1116,24 @@ export async function registerRoutes(
   app.post("/api/bank-transfers", upload.single("file"), async (req, res) => {
     try {
       const { amount, type, serviceId, bankName, transferDate, donorName, donorPhone, donorEmail } = req.body;
-      const effectivePhone = String(donorPhone || (req.user as any)?.mobile || (req.user as any)?.phone || "").trim();
-      if (effectivePhone.replace(/\D/g, "").length < 9) {
+      const effectiveName = String(donorName || (req.user as any)?.name || "").trim();
+      const normalizedPhone = normalizeMobileNumber(donorPhone || (req.user as any)?.mobile || (req.user as any)?.phone || "");
+      if (effectiveName.length < 2) {
+        return res.status(400).json({ message: "الاسم الكريم مطلوب لإرسال طلب التحويل وإصدار الشهادة." });
+      }
+      if (!/^5\d{8}$/.test(normalizedPhone)) {
         return res.status(400).json({ message: "رقم الجوال (واتساب) مطلوب لإرسال إشعارات التحويل والإيصال." });
       }
+      const effectivePhone = normalizedPhone;
       const linkedService = await validateDonationTarget({
         amount: Number(amount),
         type: String(type || "general"),
         serviceId: serviceId ? String(serviceId) : undefined,
       });
       const receiptImage = req.file ? `/uploads/${req.file.filename}` : req.body.receiptImage;
+      if (!receiptImage) {
+        return res.status(400).json({ message: "صورة إيصال التحويل مطلوبة لإرسال الطلب." });
+      }
       
       const transfer = await db.collection("bank_transfers").insertOne({
         amount,
@@ -1125,7 +1144,7 @@ export async function registerRoutes(
         bankName: bankName || linkedService?.bankName,
         transferDate,
         receiptImage,
-        donorName,
+        donorName: effectiveName,
         donorPhone: effectivePhone,
         donorEmail: donorEmail || null,
         userId: req.isAuthenticated() ? new ObjectId((req.user as any).id) : null,
@@ -1134,7 +1153,7 @@ export async function registerRoutes(
       });
 
       // ── Notify admins of new pending bank-transfer receipt ───────
-      const senderName = donorName || "مجهول";
+      const senderName = effectiveName;
       const transferAmount = amount ? `${amount} ريال` : "مبلغ غير محدد";
       fireNotifyAdmins(
         "📄 إيصال تحويل بنكي جديد",
@@ -1146,7 +1165,7 @@ export async function registerRoutes(
         enqueueWhatsAppMessage({
           phone: effectivePhone,
           text: [
-            `يا هلا ${donorName || "بك"}، تم استلام إيصال التحويل البنكي لجمعية طويق للخدمات الإنسانية بنجاح.`,
+            `يا هلا ${effectiveName}، تم استلام إيصال التحويل البنكي لجمعية طويق للخدمات الإنسانية بنجاح.`,
             `المبلغ: ${amount} ريال`,
             `الوجهة: ${linkedService?.title || "تبرع عام"}`,
             `سيتم مراجعة التحويل وإرسال إيصال التبرع المؤكد عبر واتساب قريبًا. جزاك الله خيرًا.`,

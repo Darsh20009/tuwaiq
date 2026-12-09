@@ -12,22 +12,21 @@ import { useSearch } from "wouter";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Heart, Loader2, CreditCard, Landmark, ShieldCheck,
-  Globe2, Home, Baby, HandHeart, RefreshCw, Zap, Plus, Minus,
-  Upload, CheckCircle, X, Copy, Building2, Send, RotateCcw, Lock, Phone,
+  RefreshCw, Zap, Plus, Minus, Upload, CheckCircle, X, Copy, Building2, RotateCcw, Lock, Phone,
 } from "lucide-react";
 import { SiApple } from "react-icons/si";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import { useIsAppleDevice } from "@/hooks/use-apple-pay";
 import { getServiceIcon, getServiceTheme, type ManagedService } from "@/lib/serviceCatalog";
+import { isValidSaudiMobile } from "@/lib/phone";
 
 const DEFAULT_AMOUNTS = [15, 50, 100, 200, 500, 1000];
 
 const schema = z.object({
-  donorName: z.string().min(2, "يرجى إدخال اسمك للشهادة"),
-  donorEmail: z.string().optional().or(z.literal("")),
+  donorName: z.string().trim().min(2, "يرجى إدخال اسمك للشهادة"),
   donorPhone: z.string().trim().refine(
-    (value) => value.replace(/\D/g, "").length >= 9,
+    isValidSaudiMobile,
     "يرجى إدخال رقم جوال صحيح (واتساب) لإرسال الإيصال",
   ),
   amount: z.coerce.number()
@@ -95,10 +94,6 @@ export function DonationCard() {
   const [btReceiptFile, setBtReceiptFile] = useState<File | null>(null);
   const [btReceiptPreview, setBtReceiptPreview] = useState<string | null>(null);
   const [btIsUploading, setBtIsUploading] = useState(false);
-  const [btTransferId, setBtTransferId] = useState<string | null>(null);
-  const [btEmail, setBtEmail] = useState("");
-  const [btEmailSent, setBtEmailSent] = useState(false);
-  const [btIsSendingEmail, setBtIsSendingEmail] = useState(false);
   const btFileRef = useRef<HTMLInputElement>(null);
 
   // ─── Phone collection dialog (for Google users without mobile) ──
@@ -131,17 +126,14 @@ export function DonationCard() {
       formData.append("amount", String(vals.amount));
       formData.append("type", selectedService?.slug || "general");
       if (selectedService?.id) formData.append("serviceId", selectedService.id);
-      formData.append("donorName", vals.donorName || "فاعل خير");
+      formData.append("donorName", vals.donorName);
       formData.append("donorPhone", vals.donorPhone || "");
-      formData.append("donorEmail", vals.donorEmail || "");
       formData.append("bankName", bankInfo.name);
       formData.append("transferDate", new Date().toISOString());
       formData.append("file", btReceiptFile);
       const res = await fetch("/api/bank-transfers", { method: "POST", body: formData, credentials: "include" });
       const data = await res.json();
       if (res.ok) {
-        setBtTransferId(String(data.id));
-        if (vals.donorEmail) setBtEmail(vals.donorEmail);
         setBtPanel("success");
       } else {
         toast({ title: "خطأ", description: data.message || "فشل إرسال الطلب", variant: "destructive" });
@@ -153,42 +145,10 @@ export function DonationCard() {
     }
   };
 
-  const handleBtSendEmail = async () => {
-    if (!btEmail || !btEmail.includes("@")) {
-      toast({ title: "خطأ", description: "يرجى إدخال بريد إلكتروني صحيح", variant: "destructive" });
-      return;
-    }
-    if (!btTransferId) return;
-    setBtIsSendingEmail(true);
-    try {
-      const vals = form.getValues();
-      const res = await fetch(`/api/bank-transfers/${btTransferId}/send-receipt`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: btEmail, donorName: vals.donorName }),
-        credentials: "include",
-      });
-      const data = await res.json();
-      if (res.ok) {
-        setBtEmailSent(true);
-        toast({ title: "✅ تم إرسال الإيصال", description: `وصل إلى ${btEmail}` });
-      } else {
-        toast({ title: "خطأ", description: data.message, variant: "destructive" });
-      }
-    } catch {
-      toast({ title: "خطأ", description: "تعذر إرسال البريد", variant: "destructive" });
-    } finally {
-      setBtIsSendingEmail(false);
-    }
-  };
-
   const resetBtPanel = () => {
     setBtPanel("hidden");
     setBtReceiptFile(null);
     setBtReceiptPreview(null);
-    setBtTransferId(null);
-    setBtEmail("");
-    setBtEmailSent(false);
   };
 
   const { data: settings } = useQuery<any>({
@@ -206,7 +166,6 @@ export function DonationCard() {
     resolver: zodResolver(schema),
     defaultValues: {
       donorName: user?.name || "",
-      donorEmail: user?.email || "",
       donorPhone: user?.mobile || "",
       amount: initialAmount,
       campaignId: initialCampaign,
@@ -216,9 +175,8 @@ export function DonationCard() {
   useEffect(() => {
     if (!user) return;
     if (user.name) form.setValue("donorName", user.name, { shouldDirty: false });
-    if (user.email) form.setValue("donorEmail", user.email, { shouldDirty: false });
     if (user.mobile) form.setValue("donorPhone", user.mobile, { shouldDirty: false });
-  }, [user?.name, user?.email, user?.mobile]);
+  }, [user?.name, user?.mobile]);
 
   useEffect(() => { form.setValue("amount", selectedAmount as any); }, [selectedAmount]);
   useEffect(() => {
@@ -296,7 +254,6 @@ export function DonationCard() {
               duration,
               paymentMethod: "rajhi",
               donorName: data.donorName,
-              donorEmail: data.donorEmail || "",
               donorPhone: data.donorPhone || "",
             }),
           });
@@ -319,7 +276,6 @@ export function DonationCard() {
         campaignId: isValidObjectId ? data.campaignId : undefined,
         serviceId: selectedService?.id,
         donorName: data.donorName,
-        donorEmail: data.donorEmail || user?.email || "",
         donorPhone: data.donorPhone || user?.mobile || "",
         type: selectedService?.slug || "general",
         gateway: "rajhi",
@@ -342,25 +298,26 @@ export function DonationCard() {
 
   return (
     <div
-      className="bg-white rounded-2xl overflow-hidden"
-      style={{ border: "1px solid hsl(35 15% 86%)", boxShadow: "0 4px 24px rgba(0,0,0,0.07)" }}
+      className="overflow-hidden rounded-[1.75rem] bg-[#fffefa] shadow-[0_18px_55px_rgba(37,62,48,.10)]"
+      style={{ border: "1px solid hsl(35 15% 86%)" }}
       dir="rtl"
     >
       {/* Header */}
-      <div className="p-5 pb-4" style={{ background: "linear-gradient(135deg, hsl(152 42% 28%) 0%, hsl(152 42% 36%) 100%)" }}>
+      <div className="relative overflow-hidden p-5 pb-5 md:p-6" style={{ background: "linear-gradient(135deg, hsl(152 42% 25%) 0%, hsl(152 42% 34%) 100%)" }}>
+        <div className="islamic-pattern absolute inset-0 opacity-70" />
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl flex items-center justify-center" style={{ backgroundColor: "rgba(255,255,255,0.18)" }}>
+          <div className="relative flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-white/10">
             <Heart className="w-5 h-5 text-white" />
           </div>
-          <div>
-            <h3 className="text-white font-black font-heading text-lg leading-none">تبرع الآن</h3>
-            <p className="text-white/70 text-xs mt-0.5">مساهمتك تصنع الأثر</p>
+          <div className="relative">
+            <h3 className="text-white font-black font-heading text-lg leading-none">بوابة العطاء</h3>
+            <p className="mt-1 text-xs text-white/70">اختر وجهة تبرعك وأكمل مساهمتك بأمان</p>
           </div>
         </div>
       </div>
 
       <Form {...form}>
-        <form onSubmit={form.handleSubmit(onSubmit)} className="p-5 space-y-5">
+        <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6 p-5 md:p-6">
 
           {/* Donation frequency */}
           <div>
@@ -437,7 +394,7 @@ export function DonationCard() {
                 </div>
 
                 <div className="px-3 py-2 rounded-lg text-xs font-medium" style={{ backgroundColor: "hsl(38 85% 95%)", color: "hsl(38 85% 30%)" }}>
-                  📧 سيصلك رابط دفع الراجحي تلقائياً على بريدك في كل موعد — الإجمالي: <strong>{totalAmount.toLocaleString("ar-SA")} ر.س</strong>
+                  سيتم احتساب إجمالي مدة التبرع هنا — الإجمالي: <strong>{totalAmount.toLocaleString("ar-SA")} ر.س</strong>
                 </div>
               </div>
             )}
@@ -543,9 +500,10 @@ export function DonationCard() {
             name="donorName"
             render={({ field }) => (
               <FormItem>
-                <FormLabel className="text-xs font-bold" style={{ color: "hsl(215 15% 42%)" }}>الاسم للشهادة</FormLabel>
+                <FormLabel className="text-xs font-bold" style={{ color: "hsl(215 15% 42%)" }}>الاسم للشهادة <span style={{ color: "hsl(0 72% 50%)" }}>*</span></FormLabel>
                 <FormControl>
                   <Input
+                    required
                     placeholder="أدخل اسمك الكريم"
                     className="h-11 border-2 rounded-xl focus:border-[hsl(152_42%_28%)]"
                     {...field}
@@ -755,7 +713,7 @@ export function DonationCard() {
                         <span className="font-mono text-xs font-bold tracking-wider" style={{ color: "hsl(152 42% 22%)" }} dir="ltr">{bankInfo.iban}</span>
                         <button
                           type="button"
-                          onClick={() => { navigator.clipboard.writeText(bankInfo.iban.replace(/\s/g, "")); toast({ title: "✅ تم النسخ" }); }}
+                          onClick={() => { navigator.clipboard.writeText(bankInfo.iban.replace(/\s/g, "")); toast({ title: "تم نسخ رقم الآيبان" }); }}
                           className="p-1 rounded hover:bg-white/60 transition-colors"
                           data-testid="bt-copy-iban"
                         >
@@ -840,7 +798,7 @@ export function DonationCard() {
                 {/* WhatsApp confirmation notice */}
                 <div className="rounded-xl p-4 space-y-1.5" style={{ backgroundColor: "hsl(152 42% 95%)", border: "1px solid hsl(152 42% 82%)" }}>
                   <p className="text-xs font-bold" style={{ color: "hsl(152 42% 24%)" }}>
-                    ✅ تم تسجيل رقم جوالك لإرسال التأكيد والإيصال عبر واتساب
+                    تم تسجيل رقم جوالك لإرسال التأكيد والإيصال عبر واتساب
                   </p>
                   <p className="text-xs leading-relaxed" style={{ color: "hsl(215 15% 45%)" }}>
                     سيصلك إشعار الاستلام وإيصال التبرع المؤكد فور المراجعة مباشرة على رقم الواتساب الذي أدخلته.

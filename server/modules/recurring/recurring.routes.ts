@@ -2,8 +2,9 @@ import { Router } from "express";
 import { requireAuth } from "../../core/auth.middleware";
 import { RecurringDonationModel } from "../../models/RecurringDonation.model";
 import { initiateRajhi } from "../payments/payments.service";
-import { sendEmail } from "../../mail";
 import { validateDonationTarget } from "../donations/donations.service";
+import { normalizeMobileNumber } from "../../core/authSecurity";
+import { enqueueWhatsAppMessage, isWhatsAppEnabled } from "../whatsapp/whatsapp-store";
 
 const router = Router();
 
@@ -16,36 +17,6 @@ function calcNextDate(frequency: "daily" | "monthly", from: Date = new Date()): 
   return next;
 }
 
-async function sendPaymentLinkEmail(opts: {
-  email: string;
-  name: string;
-  amount: number;
-  paymentUrl: string;
-  chargesRemaining: number;
-  durationLabel: string;
-}) {
-  const { email, name, amount, paymentUrl, chargesRemaining, durationLabel } = opts;
-  const subject = `رابط تبرعك المتكرر — جمعية طويق`;
-  const html = `
-    <div dir="rtl" style="font-family:Arial,sans-serif;max-width:600px;margin:auto">
-      <h2 style="color:#2d6a4f">السلام عليكم ${name} 🌿</h2>
-      <p>حان موعد تبرعك المتكرر لدى <strong>جمعية طويق للخدمات الإنسانية</strong>.</p>
-      <table style="width:100%;border-collapse:collapse;margin:16px 0">
-        <tr><td style="padding:8px;border:1px solid #ddd;background:#f9f9f9">المبلغ</td>
-            <td style="padding:8px;border:1px solid #ddd"><strong>${amount} ريال سعودي</strong></td></tr>
-        <tr><td style="padding:8px;border:1px solid #ddd;background:#f9f9f9">الدفعات المتبقية</td>
-            <td style="padding:8px;border:1px solid #ddd"><strong>${chargesRemaining} ${durationLabel}</strong></td></tr>
-      </table>
-      <a href="${paymentUrl}"
-         style="display:inline-block;padding:14px 32px;background:#2d6a4f;color:#fff;border-radius:8px;text-decoration:none;font-size:16px;font-weight:bold">
-        ادفع الآن عبر الراجحي
-      </a>
-      <p style="color:#888;font-size:12px;margin-top:24px">جزاك الله خيراً — كتب الله أجركم</p>
-    </div>
-  `;
-  return sendEmail({ to: email, subject, html });
-}
-
 // ─── Core processor (also used by the scheduler) ─────────────────────────────
 
 export async function processDueRecurring(): Promise<{ processed: number; errors: number }> {
@@ -54,7 +25,7 @@ export async function processDueRecurring(): Promise<{ processed: number; errors
     status: "active",
     nextChargeDate: { $lte: now },
     chargesRemaining: { $gt: 0 },
-    donorEmail: { $exists: true, $ne: "" },
+    donorPhone: { $exists: true, $ne: "" },
   });
 
   let processed = 0;
@@ -89,15 +60,20 @@ export async function processDueRecurring(): Promise<{ processed: number; errors
         campaignId: item.campaignId?.toString(),
       });
 
-      const durationLabel = item.frequency === "daily" ? "يوم" : "شهر";
-
-      await sendPaymentLinkEmail({
-        email: item.donorEmail!,
-        name: item.donorName || "متبرع كريم",
-        amount: item.amount,
-        paymentUrl: redirectUrl,
-        chargesRemaining: item.chargesRemaining,
-        durationLabel,
+      if (!isWhatsAppEnabled()) {
+        throw new Error("إرسال رابط التبرع عبر واتساب غير مفعّل.");
+      }
+      await enqueueWhatsAppMessage({
+        phone: item.donorPhone,
+        text: [
+          `حان موعد تبرعك الدوري يا ${item.donorName || "متبرعنا الكريم"}.`,
+          `المبلغ: ${item.amount} ريال سعودي.`,
+          `الدفعات المتبقية: ${item.chargesRemaining}.`,
+          `لإتمام التبرع بأمان عبر مصرف الراجحي: ${redirectUrl}`,
+        ].join("\n"),
+        kind: "receipt",
+        dedupeKey: `recurring-payment:${item._id.toString()}:${item.chargeCount + 1}`,
+        metadata: { recurringDonationId: item._id.toString() },
       });
 
       const newRemaining = item.chargesRemaining - 1;
@@ -114,7 +90,7 @@ export async function processDueRecurring(): Promise<{ processed: number; errors
 
       await RecurringDonationModel.findByIdAndUpdate(item._id, updateData);
       processed++;
-      console.log(`[Recurring] Sent payment link to ${item.donorEmail} — remaining: ${newRemaining}`);
+      console.log(`[Recurring] Queued WhatsApp payment link for ${item._id} — remaining: ${newRemaining}`);
     } catch (err: any) {
       errors++;
       console.error(`[Recurring] Failed for ${item._id}:`, err.message);
@@ -139,10 +115,19 @@ router.get("/", requireAuth, async (req, res) => {
 // POST /api/recurring
 router.post("/", requireAuth, async (req, res) => {
   try {
-    const {
-      amount, type, serviceId, campaignId, frequency, duration,
-      paymentMethod, donorName, donorEmail, donorPhone,
-    } = req.body;
+      const {
+        amount, type, serviceId, campaignId, frequency, duration,
+        paymentMethod, donorName, donorPhone,
+      } = req.body;
+      const effectiveName = String(donorName || (req.user as any)?.name || "").trim();
+      const effectivePhone = normalizeMobileNumber(donorPhone || (req.user as any)?.mobile || (req.user as any)?.phone || "");
+
+      if (effectiveName.length < 2) {
+        return res.status(400).json({ success: false, message: "الاسم الكريم مطلوب لإتمام التبرع الدوري." });
+      }
+      if (!/^5\d{8}$/.test(effectivePhone)) {
+        return res.status(400).json({ success: false, message: "رقم الجوال (واتساب) مطلوب لإتمام التبرع الدوري." });
+      }
 
     if (!amount || !frequency || !duration) {
       return res.status(400).json({ success: false, message: "المبلغ والتكرار والمدة مطلوبة" });
@@ -176,9 +161,8 @@ router.post("/", requireAuth, async (req, res) => {
       duration,
       chargesRemaining: duration - 1,
       paymentMethod: paymentMethod || "rajhi",
-      donorName,
-      donorEmail,
-      donorPhone,
+      donorName: effectiveName,
+      donorPhone: effectivePhone,
       nextChargeDate,
       status: "active",
       totalCharged: 0,

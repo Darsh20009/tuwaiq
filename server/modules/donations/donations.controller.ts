@@ -12,6 +12,7 @@ import {
 import { DonationModel } from "../../models/Donation.model";
 import { PaymentModel } from "../../models/Payment.model";
 import { getPublicBaseUrl } from "../../core/publicUrl";
+import { normalizeMobileNumber } from "../../core/authSecurity";
 
 export async function createDonation(req: Request, res: Response): Promise<void> {
   try {
@@ -19,18 +20,24 @@ export async function createDonation(req: Request, res: Response): Promise<void>
     const sessionUser = (req as any).user;
     const userId = currentUser?.userId || sessionUser?.id || sessionUser?._id?.toString?.();
     const { gateway, amount, donorName, donorEmail, donorPhone, type, campaignId, serviceId } = req.body;
-    const effectivePhone = String(donorPhone || sessionUser?.mobile || sessionUser?.phone || "").trim();
-    if (effectivePhone.replace(/\D/g, "").length < 9) {
+    const effectiveName = String(donorName || sessionUser?.name || "").trim();
+    const normalizedPhone = normalizeMobileNumber(donorPhone || sessionUser?.mobile || sessionUser?.phone || "");
+    if (effectiveName.length < 2) {
+      res.status(400).json({ message: "الاسم الكريم مطلوب لإتمام التبرع وإصدار الشهادة." });
+      return;
+    }
+    if (!/^5\d{8}$/.test(normalizedPhone)) {
       res.status(400).json({ message: "رقم الجوال (واتساب) مطلوب لإتمام التبرع وإرسال الإيصال." });
       return;
     }
+    const effectivePhone = normalizedPhone;
 
     // If a payment gateway is specified, delegate to the payments service
     if (gateway === "rajhi") {
       // iPayPipe: builds browser redirect URL → donor is redirected to Al Rajhi gateway
       const result = await initiateRajhi({
         amount: Number(amount),
-        donorName: donorName || "فاعل خير",
+        donorName: effectiveName,
         donorEmail: donorEmail || "",
         donorPhone: effectivePhone,
         donationType: type || "general",
@@ -52,7 +59,7 @@ export async function createDonation(req: Request, res: Response): Promise<void>
     if (req.body.paymentMethod === "bank_transfer" || gateway === "bank_transfer") {
       const result = await initiateBankTransfer({
         amount: Number(amount),
-        donorName: donorName || "فاعل خير",
+        donorName: effectiveName,
         donorEmail: donorEmail || "",
         donorPhone: effectivePhone,
         donationType: type || "general",
@@ -68,6 +75,7 @@ export async function createDonation(req: Request, res: Response): Promise<void>
     // Default: just create donation record (no payment gateway)
     const donation = await donationsService.createDonation({
       ...req.body,
+      donorName: effectiveName,
       donorPhone: effectivePhone,
       userId,
     });

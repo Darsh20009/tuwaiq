@@ -1,655 +1,541 @@
+import { useEffect, useState } from "react";
+import { Link, useLocation } from "wouter";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import {
+  Award, CalendarDays, CalendarPlus, Check, CheckCircle2, ChevronLeft,
+  CircleAlert, Clock3, Coins, Edit3, Eye, EyeOff, Heart, History,
+  LockKeyhole, Pause, Play, RefreshCw, ShieldCheck, Sparkles, UserRound,
+  X, XCircle,
+} from "lucide-react";
+import type { Donation } from "@shared/schema";
 import { Navbar } from "@/components/Navbar";
 import { Footer } from "@/components/Footer";
 import { useAuth } from "@/hooks/use-auth";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Switch } from "@/components/ui/switch";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
-import {
-  User, Shield, Heart, Coins, History, CheckCircle2, Clock, XCircle,
-  FileText, Award, Edit2, Save, X,
-  RefreshCw, Pause, Play, Ban, Star, TrendingUp, Gift,
-  CalendarPlus, CalendarCheck,
-} from "lucide-react";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
   DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Link, useLocation } from "wouter";
-import { useEffect, useState } from "react";
-import { Button } from "@/components/ui/button";
-import { useQuery, useMutation } from "@tanstack/react-query";
-import { Donation } from "@shared/schema";
-import { Input } from "@/components/ui/input";
-import { apiRequest, queryClient } from "@/lib/queryClient";
-import { useToast } from "@/hooks/use-toast";
-import { cn } from "@/lib/utils";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Skeleton } from "@/components/ui/skeleton";
 
-// ──────────────────────────────────────────────────────────
-// Points tier helper
-// ──────────────────────────────────────────────────────────
+type Recurring = {
+  _id: string;
+  amount?: number;
+  frequency?: string;
+  status?: string;
+  type?: string;
+  nextChargeDate?: string;
+  chargeCount?: number;
+  totalCharged?: number;
+  duration?: number;
+};
+type TabKey = "donations" | "recurring" | "points" | "privacy";
+
+const formatMoney = (value: number) => Number(value || 0).toLocaleString("ar-SA");
+const formatDate = (value?: string | Date) => {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? "—"
+    : date.toLocaleDateString("ar-SA", { year: "numeric", month: "short", day: "numeric" });
+};
+const donationConfirmed = (item: Donation) =>
+  [item.status, item.paymentStatus].some((status) => ["confirmed", "success"].includes(String(status || "").toLowerCase()));
+const donationFailed = (item: Donation) =>
+  [item.status, item.paymentStatus].some((status) => ["failed", "rejected"].includes(String(status || "").toLowerCase()));
+const donationRefunded = (item: Donation) =>
+  [item.status, item.paymentStatus].some((status) => String(status || "").toLowerCase() === "refunded");
+const typeLabel = (type?: string) => ({
+  general: "صدقة عامة", zakat: "زكاة", waqf: "وقف", water: "سقيا الماء",
+  "ramadan-basket": "سلة رمضانية", iftar: "إفطار صائم",
+}[type || ""] || type || "تبرع عام");
+
 function getTier(points: number) {
-  if (points >= 50000) return { label: "بلاتيني", color: "bg-purple-100 text-purple-700", icon: "💎" };
-  if (points >= 20000) return { label: "ذهبي", color: "bg-yellow-100 text-yellow-700", icon: "🥇" };
-  if (points >= 5000) return { label: "فضي", color: "bg-gray-100 text-gray-700", icon: "🥈" };
-  return { label: "برونزي", color: "bg-amber-100 text-amber-700", icon: "🥉" };
+  if (points >= 50000) return { label: "بلاتيني", next: 0, floor: 50000 };
+  if (points >= 20000) return { label: "ذهبي", next: 50000, floor: 20000 };
+  if (points >= 5000) return { label: "فضي", next: 20000, floor: 5000 };
+  return { label: "برونزي", next: 5000, floor: 0 };
 }
 
-// ──────────────────────────────────────────────────────────
-// Donation type label
-// ──────────────────────────────────────────────────────────
-function donationTypeLabel(type: string) {
-  const map: Record<string, string> = {
-    general: "صدقة عامة",
-    zakat: "زكاة",
-    waqf: "وقف",
-    water: "سقيا الماء",
-    "ramadan-basket": "سلة رمضانية",
-    iftar: "إفطار صائم",
-  };
-  return map[type] || type || "عام";
-}
-
-// ──────────────────────────────────────────────────────────
-// Calendar helpers for recurring donations
-// ──────────────────────────────────────────────────────────
-function toICSDate(date: Date): string {
+function calendarDate(date: Date) {
   return date.toISOString().replace(/[-:]/g, "").split(".")[0] + "Z";
 }
-
-function generateICS(r: any): string {
-  const startDate = r.nextChargeDate ? new Date(r.nextChargeDate) : new Date();
-  startDate.setHours(10, 0, 0, 0);
-  const endDate = new Date(startDate.getTime() + 60 * 60 * 1000);
-  const freq = r.frequency === "daily" ? "DAILY" : "MONTHLY";
-  const count = r.duration || (r.frequency === "daily" ? 30 : 12);
-  const title = r.frequency === "daily"
-    ? `تبرع يومي - جمعية طويق`
-    : `تبرع شهري - جمعية طويق`;
-  const desc = `تبرع دوري بمبلغ ${Number(r.amount || 0).toLocaleString("ar-SA")} ريال سعودي - ${donationTypeLabel(r.type)}\\nمن موقع tuwaiqassociation.sa`;
-  const uid = `tuwaiq-recurring-${r._id || Date.now()}@tuwaiqassociation.sa`;
-
-  return [
-    "BEGIN:VCALENDAR",
-    "VERSION:2.0",
-    "PRODID:-//Tuwaiq Association//AR",
-    "CALSCALE:GREGORIAN",
-    "METHOD:PUBLISH",
-    "BEGIN:VEVENT",
-    `UID:${uid}`,
-    `DTSTART:${toICSDate(startDate)}`,
-    `DTEND:${toICSDate(endDate)}`,
-    `RRULE:FREQ=${freq};COUNT=${count}`,
-    `SUMMARY:${title}`,
-    `DESCRIPTION:${desc}`,
-    "URL:https://tuwaiqassociation.sa/donate",
-    "BEGIN:VALARM",
-    "TRIGGER:-P1D",
-    "ACTION:DISPLAY",
-    `DESCRIPTION:تذكير: ${title} غداً - ${Number(r.amount || 0).toLocaleString("ar-SA")} ر.س`,
-    "END:VALARM",
-    "END:VEVENT",
-    "END:VCALENDAR",
-  ].join("\r\n");
+function calendarLink(record: Recurring) {
+  const start = record.nextChargeDate ? new Date(record.nextChargeDate) : new Date();
+  start.setHours(10, 0, 0, 0);
+  const end = new Date(start.getTime() + 60 * 60 * 1000);
+  const daily = record.frequency === "daily";
+  const count = record.duration || (daily ? 30 : 12);
+  const title = daily ? "تبرع يومي - جمعية طويق" : "تبرع شهري - جمعية طويق";
+  const details = `تبرع دوري بمبلغ ${formatMoney(Number(record.amount || 0))} ريال سعودي - ${typeLabel(record.type)}`;
+  return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(title)}&dates=${calendarDate(start)}/${calendarDate(end)}&recur=${encodeURIComponent(`RRULE:FREQ=${daily ? "DAILY" : "MONTHLY"};COUNT=${count}`)}&details=${encodeURIComponent(details)}&sf=true&output=xml`;
 }
-
-function downloadICS(r: any) {
-  const content = generateICS(r);
-  const blob = new Blob([content], { type: "text/calendar;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `tuwaiq-recurring-${r.frequency || "monthly"}.ics`;
-  a.click();
+function downloadCalendar(record: Recurring) {
+  const start = record.nextChargeDate ? new Date(record.nextChargeDate) : new Date();
+  start.setHours(10, 0, 0, 0);
+  const end = new Date(start.getTime() + 60 * 60 * 1000);
+  const daily = record.frequency === "daily";
+  const count = record.duration || (daily ? 30 : 12);
+  const title = daily ? "تبرع يومي - جمعية طويق" : "تبرع شهري - جمعية طويق";
+  const ics = [
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Tuwaiq Association//AR", "CALSCALE:GREGORIAN", "BEGIN:VEVENT",
+    `UID:tuwaiq-recurring-${record._id}@tuwaiqassociation.sa`, `DTSTART:${calendarDate(start)}`, `DTEND:${calendarDate(end)}`,
+    `RRULE:FREQ=${daily ? "DAILY" : "MONTHLY"};COUNT=${count}`, `SUMMARY:${title}`,
+    `DESCRIPTION:${typeLabel(record.type)} - ${formatMoney(Number(record.amount || 0))} ريال`, "END:VEVENT", "END:VCALENDAR",
+  ].join("\r\n");
+  const url = URL.createObjectURL(new Blob([ics], { type: "text/calendar;charset=utf-8" }));
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = `tuwaiq-recurring-${record.frequency || "monthly"}.ics`;
+  anchor.click();
   URL.revokeObjectURL(url);
 }
 
-function getGoogleCalendarLink(r: any): string {
-  const startDate = r.nextChargeDate ? new Date(r.nextChargeDate) : new Date();
-  startDate.setHours(10, 0, 0, 0);
-  const endDate = new Date(startDate.getTime() + 60 * 60 * 1000);
-  const fmt = (d: Date) => d.toISOString().replace(/[-:]/g, "").split(".")[0] + "Z";
-  const freq = r.frequency === "daily" ? "DAILY" : "MONTHLY";
-  const count = r.duration || (r.frequency === "daily" ? 30 : 12);
-  const title = encodeURIComponent(r.frequency === "daily" ? "تبرع يومي - جمعية طويق" : "تبرع شهري - جمعية طويق");
-  const details = encodeURIComponent(`تبرع دوري بمبلغ ${Number(r.amount || 0).toLocaleString("ar-SA")} ريال - ${donationTypeLabel(r.type)}`);
-  const recur = encodeURIComponent(`RRULE:FREQ=${freq};COUNT=${count}`);
-  return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${title}&dates=${fmt(startDate)}/${fmt(endDate)}&recur=${recur}&details=${details}&sf=true&output=xml`;
+const tabs: { key: TabKey; label: string; icon: typeof History }[] = [
+  { key: "donations", label: "سجل العطاء", icon: History },
+  { key: "recurring", label: "الدعم المنتظم", icon: RefreshCw },
+  { key: "points", label: "نقاطي ومستواي", icon: Coins },
+  { key: "privacy", label: "الخصوصية", icon: LockKeyhole },
+];
+
+function SectionHeading({ eyebrow, title, detail }: { eyebrow: string; title: string; detail?: string }) {
+  return (
+    <div className="mb-5 flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
+      <div>
+        <p className="text-[11px] font-bold tracking-[.14em] text-[#a65c45]">{eyebrow}</p>
+        <h2 className="mt-1 text-xl font-black tracking-tight text-[#273a48] md:text-2xl">{title}</h2>
+      </div>
+      {detail && <p className="text-xs text-[#747e80]">{detail}</p>}
+    </div>
+  );
 }
 
-// ──────────────────────────────────────────────────────────
-// Component
-// ──────────────────────────────────────────────────────────
 export default function Profile() {
   const { user, isLoading, togglePrivacy } = useAuth();
   const [, setLocation] = useLocation();
   const { toast } = useToast();
+  const [activeTab, setActiveTab] = useState<TabKey>("donations");
   const [isEditing, setIsEditing] = useState(false);
-  const [editData, setEditData] = useState({ name: "", email: "" });
+  const [editName, setEditName] = useState("");
 
-  // ── Queries ───────────────────────────────────────────
-  const { data: donationsRaw } = useQuery<Donation[]>({
+  const {
+    data: donationData = [], isLoading: donationsLoading, isError: donationsError,
+    refetch: refetchDonations,
+  } = useQuery<Donation[]>({
     queryKey: ["/api/donations"],
     enabled: !!user,
     queryFn: async () => {
-      const res = await fetch("/api/donations", { credentials: "include" });
-      if (!res.ok) return [];
-      const json = await res.json();
-      return Array.isArray(json) ? json : (Array.isArray(json?.donations) ? json.donations : []);
+      const response = await fetch("/api/donations", { credentials: "include" });
+      if (!response.ok) throw new Error("تعذر تحميل سجل التبرعات");
+      const json = await response.json();
+      return Array.isArray(json) ? json : Array.isArray(json?.donations) ? json.donations : [];
     },
   });
-  const donations = Array.isArray(donationsRaw) ? donationsRaw : [];
+  const donations = Array.isArray(donationData) ? donationData : [];
 
-  const { data: recurringRaw = [], refetch: refetchRecurring } = useQuery<any[]>({
+  const {
+    data: recurringData = [], isLoading: recurringLoading, isError: recurringError,
+    refetch: refetchRecurring,
+  } = useQuery<Recurring[]>({
     queryKey: ["/api/recurring"],
     enabled: !!user,
     queryFn: async () => {
-      const res = await fetch("/api/recurring", { credentials: "include" });
-      if (!res.ok) return [];
-      const json = await res.json();
-      return json?.data || [];
+      const response = await fetch("/api/recurring", { credentials: "include" });
+      if (!response.ok) throw new Error("تعذر تحميل التبرعات الدورية");
+      const json = await response.json();
+      return Array.isArray(json?.data) ? json.data : [];
     },
   });
-  const recurring: any[] = Array.isArray(recurringRaw) ? recurringRaw : [];
+  const recurring = Array.isArray(recurringData) ? recurringData : [];
 
-  // ── Mutations ─────────────────────────────────────────
-  const updateProfileMutation = useMutation({
-    mutationFn: async (data: { name: string; email: string }) => {
-      const res = await apiRequest("PATCH", "/api/user/profile", data);
-      return res.json();
+  const profileMutation = useMutation({
+    mutationFn: async (data: { name: string }) => {
+      const response = await apiRequest("PATCH", "/api/user/profile", data);
+      return response.json();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/auth/me"] });
       setIsEditing(false);
-      toast({ title: "تم التحديث", description: "تم حفظ التعديلات بنجاح" });
+      toast({ title: "تم تحديث بياناتك", description: "حُفظ الاسم الجديد بنجاح." });
     },
-    onError: (error: any) => {
-      toast({ title: "خطأ", description: error.message || "فشل في تحديث الملف الشخصي", variant: "destructive" });
-    },
+    onError: (error: Error) => toast({ title: "تعذر حفظ التعديلات", description: error.message, variant: "destructive" }),
   });
-
-  const updateRecurringMutation = useMutation({
+  const recurringMutation = useMutation({
     mutationFn: async ({ id, status }: { id: string; status: string }) => {
-      const res = await apiRequest("PATCH", `/api/recurring/${id}`, { status });
-      return res.json();
+      const response = await apiRequest("PATCH", `/api/recurring/${id}`, { status });
+      return response.json();
     },
-    onSuccess: () => {
-      refetchRecurring();
-      toast({ title: "تم التحديث" });
-    },
+    onSuccess: () => { refetchRecurring(); toast({ title: "تم تحديث التبرع الدوري" }); },
+    onError: (error: Error) => toast({ title: "تعذر تحديث التبرع الدوري", description: error.message, variant: "destructive" }),
   });
-
-  const deleteRecurringMutation = useMutation({
+  const cancelRecurringMutation = useMutation({
     mutationFn: async (id: string) => {
-      const res = await apiRequest("DELETE", `/api/recurring/${id}`);
-      return res.json();
+      const response = await apiRequest("DELETE", `/api/recurring/${id}`);
+      return response.json();
     },
-    onSuccess: () => {
-      refetchRecurring();
-      toast({ title: "تم الإلغاء", description: "تم إلغاء الاشتراك الدوري" });
-    },
+    onSuccess: () => { refetchRecurring(); toast({ title: "تم إلغاء التبرع الدوري" }); },
+    onError: (error: Error) => toast({ title: "تعذر الإلغاء", description: error.message, variant: "destructive" }),
   });
 
-  // ── Effects ───────────────────────────────────────────
   useEffect(() => {
     if (!isLoading && !user) setLocation("/login");
-    if (user) setEditData({ name: user.name || "", email: user.email || "" });
+    if (user) setEditName(user.name || "");
   }, [user, isLoading, setLocation]);
 
-  if (isLoading) return (
-    <div className="min-h-screen flex flex-col bg-muted/30" dir="rtl">
-      <Navbar />
-      <main className="flex-1 container mx-auto px-4 py-8 max-w-4xl space-y-4">
-        <Skeleton className="h-32 w-full rounded-2xl" />
-        <Skeleton className="h-12 w-64 rounded-xl" />
-        <Skeleton className="h-64 w-full rounded-2xl" />
-        <Skeleton className="h-64 w-full rounded-2xl" />
-      </main>
-      <Footer />
-    </div>
-  );
+  if (isLoading) {
+    return (
+      <div className="min-h-[100dvh] bg-[#f3f1eb]" dir="rtl">
+        <Navbar />
+        <main className="mx-auto max-w-6xl space-y-5 px-4 py-8 md:px-6">
+          <Skeleton className="h-12 max-w-sm rounded-xl" />
+          <Skeleton className="h-64 rounded-[2rem]" />
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-3">{[1, 2, 3].map((item) => <Skeleton key={item} className="h-24 rounded-2xl" />)}</div>
+          <Skeleton className="h-14 rounded-2xl" /><Skeleton className="h-72 rounded-2xl" />
+        </main>
+        <Footer />
+      </div>
+    );
+  }
   if (!user) return null;
 
-  const tier = getTier(user.points || 0);
-  const confirmedDonations = donations.filter((d: any) => d.status === "confirmed");
-  const activeRecurring = recurring.filter(r => r.status === "active");
+  const points = Number(user.points || 0);
+  const tier = getTier(points);
+  const activeRecurring = recurring.filter((item) => item.status === "active");
+  const confirmedAmount = donations.filter(donationConfirmed)
+    .reduce((sum, item) => sum + Number(item.amount || 0), 0);
+  const progress = tier.next ? Math.min(100, Math.max(0, ((points - tier.floor) / (tier.next - tier.floor)) * 100)) : 100;
+  const saveProfile = () => {
+    const name = editName.trim();
+    if (name.length < 2) {
+      toast({ title: "الاسم غير مكتمل", description: "أدخل اسماً من حرفين على الأقل.", variant: "destructive" });
+      return;
+    }
+    profileMutation.mutate({ name });
+  };
+  const setPrivacy = async (checked: boolean) => {
+    try {
+      await togglePrivacy(checked);
+    } catch {
+      toast({ title: "تعذر تحديث الخصوصية", description: "يرجى المحاولة مرة أخرى.", variant: "destructive" });
+    }
+  };
 
-  // ── Render ────────────────────────────────────────────
   return (
-    <div className="min-h-screen flex flex-col bg-muted/30">
+    <div className="profile-journal min-h-[100dvh] bg-[#f3f1eb] text-[#273a48]" dir="rtl">
       <Navbar />
-
-      <main className="flex-1 container mx-auto px-4 py-10 max-w-3xl" dir="rtl">
-
-        {/* ── Profile Header Card ── */}
-        <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden mb-6">
-          <div className="h-24 relative" style={{ background: "linear-gradient(135deg, hsl(152 42% 28%) 0%, hsl(152 42% 42%) 100%)" }}>
-            <div className="absolute inset-0 opacity-10" style={{ backgroundImage: "url(\"data:image/svg+xml,%3Csvg width='40' height='40' viewBox='0 0 40 40' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%23ffffff'%3E%3Cpath d='M20 20.5V18H0v5h5v5H0v5h20v-2.5h-5V20.5h5zM8 10H0v10h8V10z'/%3E%3C/g%3E%3C/svg%3E\")" }} />
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-12 pt-7 md:px-6 md:pt-10">
+        <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <p className="text-[11px] font-bold tracking-[.17em] text-[#a65c45]">جمعية طويق للخدمات الإنسانية</p>
+            <h1 className="mt-1 text-[1.8rem] font-black leading-tight tracking-tight text-[#273a48] md:text-4xl">مساحة عطائك</h1>
+            <p className="mt-2 text-sm text-[#758080]">تفاصيل رحلتك، في مكان واحد.</p>
           </div>
-          <div className="px-6 pb-6 -mt-12">
-            <div className="flex items-end justify-between gap-3 flex-wrap">
-              <div className="flex items-end gap-4">
-                <div className="w-20 h-20 rounded-2xl border-4 border-white shadow-lg flex items-center justify-center text-white text-3xl font-black shrink-0" style={{ background: "hsl(152 42% 30%)" }}>
-                  {user.name.charAt(0)}
-                </div>
-                <div className="mb-1">
-                  {isEditing ? (
-                    <div className="space-y-2">
-                      <Input value={editData.name} onChange={e => setEditData(p => ({ ...p, name: e.target.value }))} placeholder="الاسم" className="h-8 text-sm w-48" data-testid="input-edit-name" />
-                      <Input value={editData.email} onChange={e => setEditData(p => ({ ...p, email: e.target.value }))} placeholder="البريد" type="email" className="h-8 text-sm w-48" data-testid="input-edit-email" />
-                    </div>
-                  ) : (
-                    <>
-                      <h1 className="text-xl font-black">{user.name}</h1>
-                      <p className="text-muted-foreground text-sm font-mono" dir="ltr">{user.mobile}</p>
-                      <div className="flex items-center gap-2 mt-1">
-                        <Badge className="text-xs" variant="secondary">
-                          <Shield className="w-3 h-3 ml-1" />
-                          {user.role === "admin" ? "مدير" : user.role === "employee" ? "موظف" : "داعم"}
-                        </Badge>
-                        <Badge className={cn("text-xs", tier.color)}>
-                          {tier.icon} {tier.label}
-                        </Badge>
+          <Link href="/donate" className="inline-flex h-11 items-center gap-2 rounded-full bg-[#b6634b] px-5 text-sm font-bold text-white shadow-[0_8px_20px_rgba(153,76,55,.16)] transition hover:-translate-y-0.5 hover:bg-[#9f503b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b6634b] focus-visible:ring-offset-2">
+            <Heart className="h-4 w-4" /> تبرع جديد
+          </Link>
+        </header>
+
+        <section className="relative overflow-hidden rounded-[1.8rem] border border-[#e3ded2] bg-[#fcfaf5] shadow-[0_14px_42px_rgba(42,54,54,.055)]">
+          <div className="profile-orbit absolute -left-20 -top-32 h-80 w-80 rounded-full border border-[#c9d7d1]/60" aria-hidden="true" />
+          <div className="profile-orbit profile-orbit-delay absolute -left-8 -top-20 h-56 w-56 rounded-full border border-[#d7a38c]/40" aria-hidden="true" />
+          <div className="relative grid gap-7 p-5 sm:p-7 lg:grid-cols-[1.25fr_.75fr] lg:items-stretch lg:p-9">
+            <div className="flex min-w-0 flex-col justify-between">
+              <div>
+                <div className="mb-5 flex items-center gap-4">
+                  <div className="flex h-[3.65rem] w-[3.65rem] shrink-0 items-center justify-center rounded-[1.25rem] bg-[#273a48] text-2xl font-black text-[#e4b79b] shadow-[0_8px_18px_rgba(39,58,72,.13)]">
+                    {(user.name || "د").trim().charAt(0)}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    {isEditing ? (
+                      <div className="max-w-md">
+                        <Label htmlFor="profile-name" className="mb-1 block text-xs font-bold text-[#687575]">الاسم في حسابك</Label>
+                        <Input id="profile-name" autoFocus value={editName} onChange={(event) => setEditName(event.target.value)} placeholder="الاسم الكريم" minLength={2} className="h-11 border-[#d7d3c8] bg-white text-[#273a48]" data-testid="input-edit-name" />
                       </div>
-                    </>
-                  )}
+                    ) : (
+                      <>
+                        <p className="truncate text-2xl font-black leading-tight text-[#273a48] md:text-[1.8rem]">{user.name}</p>
+                        <p className="mt-1 flex items-center gap-2 text-sm text-[#78817e]"><UserRound className="h-3.5 w-3.5" /> حساب الداعم</p>
+                      </>
+                    )}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[#747e7c] sm:text-sm">
+                  <span className="inline-flex items-center gap-2" dir="ltr"><span className="text-[#a4a7a0]">الجوال</span>{user.mobile || "—"}</span>
+                  <span className="inline-flex items-center gap-2"><span className="h-1 w-1 rounded-full bg-[#b6634b]" /> مستوى {tier.label}</span>
                 </div>
               </div>
-              <div className="flex gap-2 mb-1">
+              <div className="mt-5 flex flex-wrap gap-2">
                 {isEditing ? (
                   <>
-                    <Button size="sm" className="gap-1" onClick={() => updateProfileMutation.mutate(editData)} disabled={updateProfileMutation.isPending} data-testid="button-save-profile">
-                      <Save className="w-3.5 h-3.5" /> حفظ
+                    <Button size="sm" className="h-10 rounded-xl bg-[#273a48] px-4 text-white hover:bg-[#1e303d]" onClick={saveProfile} disabled={profileMutation.isPending || editName.trim().length < 2} data-testid="button-save-profile">
+                      <Check className="ml-1 h-4 w-4" /> {profileMutation.isPending ? "جارٍ الحفظ" : "حفظ الاسم"}
                     </Button>
-                    <Button size="sm" variant="outline" className="gap-1" onClick={() => setIsEditing(false)}>
-                      <X className="w-3.5 h-3.5" /> إلغاء
+                    <Button size="sm" variant="outline" className="h-10 rounded-xl border-[#d7d3c8] bg-transparent text-[#52615f] hover:bg-[#f0ede5]" onClick={() => { setIsEditing(false); setEditName(user.name || ""); }}>
+                      <X className="ml-1 h-4 w-4" /> إلغاء
                     </Button>
                   </>
                 ) : (
-                  <Button size="sm" variant="outline" className="gap-1" onClick={() => setIsEditing(true)} data-testid="button-edit-profile">
-                    <Edit2 className="w-3.5 h-3.5" /> تعديل
+                  <Button size="sm" variant="outline" className="h-10 rounded-xl border-[#d7d3c8] bg-transparent px-4 text-[#52615f] hover:bg-[#f0ede5]" onClick={() => setIsEditing(true)} data-testid="button-edit-profile">
+                    <Edit3 className="ml-1 h-4 w-4" /> تعديل الاسم
                   </Button>
                 )}
               </div>
             </div>
-          </div>
-        </div>
 
-        {/* ── Summary Stats ── */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
-          {[
-            { icon: Heart, label: "إجمالي التبرعات", value: `${Number(user.totalDonations || 0).toLocaleString("ar-SA")} ر.س`, color: "text-red-600", bg: "bg-red-50" },
-            { icon: Coins, label: "نقاط العطاء", value: (user.points || 0).toLocaleString("ar-SA"), color: "text-yellow-600", bg: "bg-yellow-50" },
-            { icon: History, label: "عدد التبرعات", value: donations.length, color: "text-blue-600", bg: "bg-blue-50" },
-            { icon: RefreshCw, label: "اشتراكات دورية", value: activeRecurring.length, color: "text-green-600", bg: "bg-green-50" },
-          ].map((s, i) => (
-            <Card key={i} className="border-0 shadow-sm">
-              <CardContent className="p-4">
-                <div className={`w-9 h-9 ${s.bg} rounded-xl flex items-center justify-center mb-2`}>
-                  <s.icon className={`w-4.5 h-4.5 ${s.color}`} />
-                </div>
-                <p className={`text-xl font-black ${s.color}`}>{s.value}</p>
-                <p className="text-xs text-muted-foreground mt-0.5">{s.label}</p>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-
-        {/* ── Tabs ── */}
-        <Tabs defaultValue="donations" dir="rtl">
-          <TabsList className="w-full h-auto grid grid-cols-4 mb-6 bg-white border border-gray-100 shadow-sm rounded-xl p-1">
-            <TabsTrigger value="donations" className="gap-1.5 text-xs data-[state=active]:bg-primary data-[state=active]:text-white rounded-lg py-2" data-testid="tab-donations">
-              <History className="w-3.5 h-3.5" /> تبرعاتي
-            </TabsTrigger>
-            <TabsTrigger value="recurring" className="gap-1.5 text-xs data-[state=active]:bg-primary data-[state=active]:text-white rounded-lg py-2" data-testid="tab-recurring">
-              <RefreshCw className="w-3.5 h-3.5" /> الدورية
-            </TabsTrigger>
-            <TabsTrigger value="points" className="gap-1.5 text-xs data-[state=active]:bg-primary data-[state=active]:text-white rounded-lg py-2" data-testid="tab-points">
-              <Coins className="w-3.5 h-3.5" /> نقاطي
-            </TabsTrigger>
-            <TabsTrigger value="settings" className="gap-1.5 text-xs data-[state=active]:bg-primary data-[state=active]:text-white rounded-lg py-2" data-testid="tab-settings">
-              <Shield className="w-3.5 h-3.5" /> الأمان
-            </TabsTrigger>
-          </TabsList>
-
-          {/* ── Tab: Donations ── */}
-          <TabsContent value="donations">
-            <Card className="border-0 shadow-sm">
-              <CardHeader className="pb-3">
-                <div className="flex items-center justify-between">
-                  <CardTitle className="text-base font-bold flex items-center gap-2">
-                    <History className="w-5 h-5 text-primary" />
-                    سجل التبرعات
-                  </CardTitle>
-                  <Badge variant="secondary">{donations.length} تبرع</Badge>
-                </div>
-              </CardHeader>
-              <CardContent>
-                {donations.length === 0 ? (
-                  <div className="text-center py-12">
-                    <Heart className="w-12 h-12 text-muted-foreground/30 mx-auto mb-3" />
-                    <p className="text-muted-foreground font-medium mb-4">لا يوجد تبرعات سابقة بعد</p>
-                    <Link href="/donate">
-                      <Button className="gap-2"><Heart className="w-4 h-4" />ابدأ بالتبرع</Button>
-                    </Link>
+            <div className="relative isolate overflow-hidden rounded-[1.4rem] bg-[#273a48] p-5 text-white sm:p-6">
+              <div className="profile-grain absolute inset-0 opacity-30" aria-hidden="true" />
+              <div className="absolute -left-12 -top-12 h-44 w-44 rounded-full border border-white/10" aria-hidden="true" />
+              <div className="relative">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-medium text-white/65">رصيد نقاط العطاء</p>
+                    <p className="mt-1 text-4xl font-black tabular-nums tracking-tight">{formatMoney(points)} <span className="text-sm font-bold text-white/60">نقطة</span></p>
                   </div>
-                ) : (
-                  <div className="space-y-3">
-                    {donations.map((donation: any, i: number) => (
-                      <div key={donation.id || i} className="flex items-center justify-between p-4 rounded-xl border hover:bg-muted/20 transition-colors" data-testid={`donation-row-${i}`}>
-                        <div className="flex items-center gap-3">
-                          <div className={cn("p-2.5 rounded-xl", {
-                            "bg-green-100 text-green-700": donation.status === "confirmed",
-                            "bg-red-100 text-red-700": donation.status === "rejected",
-                            "bg-amber-100 text-amber-700": !donation.status || donation.status === "pending",
-                          })}>
-                            {donation.status === "confirmed" ? <CheckCircle2 className="w-5 h-5" /> :
-                             donation.status === "rejected" ? <XCircle className="w-5 h-5" /> :
-                             <Clock className="w-5 h-5" />}
-                          </div>
-                          <div>
-                            <p className="font-bold text-sm">{Number(donation.amount || 0).toLocaleString("ar-SA")} ريال</p>
-                            <p className="text-xs text-muted-foreground">
-                              {donationTypeLabel(donation.type)} — {donation.createdAt ? new Date(donation.createdAt).toLocaleDateString("ar-SA") : "—"}
-                            </p>
+                  <span className="inline-flex rounded-full border border-[#e3b89a]/35 bg-[#e3b89a]/10 px-3 py-1 text-xs font-bold text-[#f0c5a6]">{tier.label}</span>
+                </div>
+                <div className="mt-6">
+                  <div className="mb-2 flex justify-between gap-3 text-[11px] text-white/65">
+                    <span>{tier.next ? "خطوتك التالية في مستويات العطاء" : "أعلى مستوى — أحسنت"}</span>
+                    <span className="shrink-0">{tier.next ? `${formatMoney(Math.max(0, tier.next - points))} نقطة` : "بلاتيني"}</span>
+                  </div>
+                  <div className="h-2 overflow-hidden rounded-full bg-white/15">
+                    <div className="h-full rounded-full bg-[#e3b89a] transition-[width] duration-500" style={{ width: `${progress}%` }} />
+                  </div>
+                </div>
+                <button type="button" onClick={() => setActiveTab("points")} className="mt-4 inline-flex items-center gap-1 text-xs font-bold text-[#f0c5a6] transition hover:text-white">
+                  اكتشف مستواك <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section aria-label="ملخص العطاء" className="my-5 grid gap-3 sm:grid-cols-3">
+          <article className="flex min-h-[104px] items-center justify-between gap-3 rounded-2xl border border-[#e5dfd3] bg-[#fcfaf5] px-4 py-4 sm:px-5">
+            <div><p className="text-xs font-semibold text-[#7d8581]">إجمالي عطائك</p><p className="mt-2 text-2xl font-black leading-none text-[#273a48]">{formatMoney(user.totalDonations || 0)} <span className="text-xs font-bold text-[#929994]">ر.س</span></p></div>
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#f4e6df] text-[#a85c44]"><Heart className="h-[18px] w-[18px]" /></span>
+          </article>
+          <article className="flex min-h-[104px] items-center justify-between gap-3 rounded-2xl border border-[#e5dfd3] bg-[#fcfaf5] px-4 py-4 sm:px-5">
+            <div><p className="text-xs font-semibold text-[#7d8581]">مساهمات مسجلة</p><p className="mt-2 text-2xl font-black leading-none text-[#273a48]">{formatMoney(donations.length)}</p></div>
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#e4ece8] text-[#53766d]"><History className="h-[18px] w-[18px]" /></span>
+          </article>
+          <article className="flex min-h-[104px] items-center justify-between gap-3 rounded-2xl border border-[#e5dfd3] bg-[#fcfaf5] px-4 py-4 sm:px-5">
+            <div><p className="text-xs font-semibold text-[#7d8581]">تبرعات دورية نشطة</p><p className="mt-2 text-2xl font-black leading-none text-[#273a48]">{formatMoney(activeRecurring.length)}</p></div>
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#e7e9ef] text-[#5d6c85]"><RefreshCw className="h-[18px] w-[18px]" /></span>
+          </article>
+        </section>
+
+        <section className="mt-8">
+          <div className="mb-5 flex items-end justify-between gap-4">
+            <div>
+              <p className="text-[11px] font-bold tracking-[.14em] text-[#a65c45]">تفاصيل حسابك</p>
+              <h2 className="mt-1 text-xl font-black text-[#273a48] md:text-2xl">رحلة عطائك</h2>
+            </div>
+          </div>
+          <div role="tablist" aria-label="أقسام حساب الداعم" className="mb-5 flex gap-2 overflow-x-auto border-b border-[#ded9cf] pb-2">
+            {tabs.map(({ key, label, icon: Icon }) => (
+              <button key={key} type="button" role="tab" aria-selected={activeTab === key} onClick={() => setActiveTab(key)}
+                className={cn("inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl px-3.5 text-xs font-bold transition-colors sm:px-4 sm:text-sm",
+                  activeTab === key ? "bg-[#273a48] text-white shadow-sm" : "text-[#697573] hover:bg-[#e9e6dd] hover:text-[#273a48]")}>
+                <Icon className="h-4 w-4" /><span>{label}</span>
+              </button>
+            ))}
+          </div>
+
+          {activeTab === "donations" && (
+            <section role="tabpanel" className="rounded-[1.6rem] border border-[#e3ded2] bg-[#fcfaf5] p-4 shadow-[0_8px_28px_rgba(42,54,54,.035)] sm:p-6">
+              <SectionHeading eyebrow="كل مساهمة لها حكاية" title="سجل التبرعات" detail={`${formatMoney(donations.length)} مساهمة`} />
+              {donationsLoading ? (
+                <div className="space-y-3">{[1, 2, 3].map((item) => <Skeleton key={item} className="h-[74px] rounded-xl" />)}</div>
+              ) : donationsError ? (
+                <div className="rounded-2xl border border-[#e9d4c9] bg-[#fbf3ef] px-5 py-9 text-center">
+                  <CircleAlert className="mx-auto h-7 w-7 text-[#ad6148]" />
+                  <p className="mt-3 font-bold text-[#744a3c]">تعذر تحميل سجل التبرعات</p>
+                  <p className="mt-1 text-sm text-[#8d766d]">تحقق من الاتصال ثم حاول مجدداً.</p>
+                  <Button variant="outline" className="mt-4 rounded-xl border-[#d9b5a7] text-[#8f503d]" onClick={() => refetchDonations()}>إعادة المحاولة</Button>
+                </div>
+              ) : donations.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-[#d9d5ca] bg-[#f7f5ef] px-5 py-12 text-center">
+                  <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#f4e6df] text-[#a85c44]"><Heart className="h-6 w-6" /></span>
+                  <h3 className="mt-4 font-bold text-[#344a52]">بداية جميلة تبدأ بخطوة</h3>
+                  <p className="mt-1 text-sm text-[#818985]">ستجد هنا سجل مساهماتك وتفاصيلها.</p>
+                  <Link href="/donate" className="mt-5 inline-flex h-10 items-center gap-2 rounded-xl bg-[#273a48] px-4 text-sm font-bold text-white transition hover:bg-[#1e303d]"><Heart className="h-4 w-4" /> ابدأ أول تبرع</Link>
+                </div>
+              ) : (
+                <div className="divide-y divide-[#ebe7de]">
+                  {donations.map((donation, index) => {
+                    const confirmed = donationConfirmed(donation);
+                    const failed = donationFailed(donation);
+                    const refunded = donationRefunded(donation);
+                    const status = confirmed ? "مؤكد" : failed ? "لم يكتمل" : refunded ? "مسترد" : "قيد المعالجة";
+                    const tone = confirmed ? "bg-[#e4eee7] text-[#4d7560]" : failed ? "bg-[#f7e8e3] text-[#a25543]" : refunded ? "bg-[#e9e9eb] text-[#656b76]" : "bg-[#f3eadb] text-[#927341]";
+                    return (
+                      <article key={donation.id || donation._id || index} data-testid={`donation-row-${index}`} className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <span className={cn("flex h-10 w-10 shrink-0 items-center justify-center rounded-xl", tone)}>
+                            {confirmed ? <CheckCircle2 className="h-[18px] w-[18px]" /> : failed ? <XCircle className="h-[18px] w-[18px]" /> : refunded ? <RefreshCw className="h-[18px] w-[18px]" /> : <Clock3 className="h-[18px] w-[18px]" />}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="font-black text-[#2d414d]">{formatMoney(Number(donation.amount || 0))} <span className="text-xs font-bold text-[#929994]">ريال سعودي</span></p>
+                            <p className="mt-1 truncate text-xs text-[#858d88]">{typeLabel(donation.type)} <span className="mx-1 text-[#c1beb5]">·</span>{formatDate(donation.createdAt)}</p>
                           </div>
                         </div>
-                        <div className="flex items-center gap-2">
-                          <Badge className={cn("text-xs font-bold", {
-                            "bg-green-100 text-green-700": donation.status === "confirmed",
-                            "bg-red-100 text-red-700": donation.status === "rejected",
-                            "bg-amber-100 text-amber-700": !donation.status || donation.status === "pending",
-                          })}>
-                            {donation.status === "confirmed" ? "مؤكد" :
-                             donation.status === "rejected" ? "مرفوض" : "قيد المراجعة"}
-                          </Badge>
-                          {donation.status === "confirmed" && (
-                            <div className="flex gap-1">
-                              <Button size="icon" variant="ghost" className="h-8 w-8" title="الفاتورة">
-                                <FileText className="h-4 w-4 text-muted-foreground" />
-                              </Button>
-                              <Button size="icon" variant="ghost" className="h-8 w-8" title="الشهادة">
-                                <Award className="h-4 w-4 text-amber-500" />
-                              </Button>
+                        <Badge className={cn("w-fit border-0 px-3 py-1", tone)}>{status}</Badge>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+
+          {activeTab === "recurring" && (
+            <section role="tabpanel" className="rounded-[1.6rem] border border-[#e3ded2] bg-[#fcfaf5] p-4 shadow-[0_8px_28px_rgba(42,54,54,.035)] sm:p-6">
+              <SectionHeading eyebrow="استمرار الأثر" title="التبرعات الدورية" detail={`${formatMoney(activeRecurring.length)} نشط`} />
+              {recurringLoading ? (
+                <div className="space-y-3">{[1, 2].map((item) => <Skeleton key={item} className="h-36 rounded-2xl" />)}</div>
+              ) : recurringError ? (
+                <div className="rounded-2xl border border-[#e9d4c9] bg-[#fbf3ef] px-5 py-9 text-center">
+                  <CircleAlert className="mx-auto h-7 w-7 text-[#ad6148]" />
+                  <p className="mt-3 font-bold text-[#744a3c]">تعذر تحميل التبرعات الدورية</p>
+                  <p className="mt-1 text-sm text-[#8d766d]">يمكنك المحاولة مرة أخرى بعد قليل.</p>
+                  <Button variant="outline" className="mt-4 rounded-xl border-[#d9b5a7] text-[#8f503d]" onClick={() => refetchRecurring()}>إعادة المحاولة</Button>
+                </div>
+              ) : recurring.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-[#d9d5ca] bg-[#f7f5ef] px-5 py-12 text-center">
+                  <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#e7e9ef] text-[#5d6c85]"><RefreshCw className="h-6 w-6" /></span>
+                  <h3 className="mt-4 font-bold text-[#344a52]">لا يوجد دعم منتظم حالياً</h3>
+                  <p className="mt-1 text-sm text-[#818985]">يمكنك اختيار تبرع يومي أو شهري من صفحة التبرع.</p>
+                  <Link href="/donate" className="mt-5 inline-flex h-10 items-center gap-2 rounded-xl border border-[#cbd2d4] px-4 text-sm font-bold text-[#405b66] transition hover:bg-[#edf0ee]"><RefreshCw className="h-4 w-4" /> استكشف التبرع الدوري</Link>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {recurring.map((item, index) => {
+                    const state = item.status === "active" ? "نشط" : item.status === "paused" ? "متوقف مؤقتاً" : "ملغي";
+                    const stateTone = item.status === "active" ? "bg-[#e4eee7] text-[#4d7560]" : item.status === "paused" ? "bg-[#f3eadb] text-[#927341]" : "bg-[#f0e6e2] text-[#9b5b4a]";
+                    return (
+                      <article key={item._id || index} data-testid={`recurring-row-${index}`} className="rounded-2xl border border-[#e7e2d8] bg-[#fffdf9] p-4 sm:p-5">
+                        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+                          <div className="flex items-start gap-3">
+                            <span className={cn("mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl", stateTone)}><RefreshCw className="h-[18px] w-[18px]" /></span>
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <h3 className="font-black text-[#2d414d]">{formatMoney(Number(item.amount || 0))} ر.س <span className="font-medium text-[#858d88]">/ {item.frequency === "daily" ? "يوم" : "شهر"}</span></h3>
+                                <Badge className={cn("border-0", stateTone)}>{state}</Badge>
+                              </div>
+                              <p className="mt-1 text-sm text-[#858d88]">{typeLabel(item.type)}</p>
+                              {item.nextChargeDate && <p className="mt-2 flex items-center gap-1.5 text-xs text-[#74807e]"><CalendarDays className="h-3.5 w-3.5 text-[#a65c45]" /> التجديد القادم: {formatDate(item.nextChargeDate)}</p>}
+                            </div>
+                          </div>
+                          {item.status !== "cancelled" && item.status !== "canceled" && (
+                            <div className="flex flex-wrap gap-2 lg:justify-end">
+                              <DropdownMenu>
+                                <DropdownMenuTrigger asChild><Button size="sm" variant="outline" className="h-9 gap-1.5 rounded-xl border-[#d7dedb] text-[#45645d]" data-testid={`button-calendar-recurring-${index}`}><CalendarPlus className="h-3.5 w-3.5" /> أضف للتقويم</Button></DropdownMenuTrigger>
+                                <DropdownMenuContent align="end" className="w-52" style={{ direction: "rtl" }}>
+                                  <DropdownMenuLabel>إضافة موعد التجديد</DropdownMenuLabel><DropdownMenuSeparator />
+                                  <DropdownMenuItem className="gap-2" onClick={() => window.open(calendarLink(item), "_blank", "noopener,noreferrer")}><CalendarDays className="h-4 w-4" /> Google Calendar</DropdownMenuItem>
+                                  <DropdownMenuItem className="gap-2" onClick={() => downloadCalendar(item)}><CalendarPlus className="h-4 w-4" /> تقويم الهاتف (.ics)</DropdownMenuItem>
+                                </DropdownMenuContent>
+                              </DropdownMenu>
+                              {item.status === "active" ? (
+                                <Button size="sm" variant="outline" className="h-9 gap-1.5 rounded-xl" onClick={() => recurringMutation.mutate({ id: item._id, status: "paused" })} disabled={recurringMutation.isPending} data-testid={`button-pause-recurring-${index}`}><Pause className="h-3.5 w-3.5" /> إيقاف مؤقت</Button>
+                              ) : item.status === "paused" ? (
+                                <Button size="sm" variant="outline" className="h-9 gap-1.5 rounded-xl border-[#c6d8cb] text-[#4d7560]" onClick={() => recurringMutation.mutate({ id: item._id, status: "active" })} disabled={recurringMutation.isPending} data-testid={`button-resume-recurring-${index}`}><Play className="h-3.5 w-3.5" /> استئناف</Button>
+                              ) : null}
+                              <Button size="sm" variant="ghost" className="h-9 gap-1.5 rounded-xl text-[#a25543] hover:bg-[#f7e8e3] hover:text-[#a25543]" onClick={() => { if (window.confirm("هل تريد إلغاء هذا التبرع الدوري؟")) cancelRecurringMutation.mutate(item._id); }} disabled={cancelRecurringMutation.isPending} data-testid={`button-cancel-recurring-${index}`}><X className="h-3.5 w-3.5" /> إلغاء</Button>
                             </div>
                           )}
                         </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          </TabsContent>
-
-          {/* ── Tab: Recurring ── */}
-          <TabsContent value="recurring">
-            <Card className="border-0 shadow-sm">
-              <CardHeader className="pb-3">
-                <div className="flex items-center justify-between">
-                  <CardTitle className="text-base font-bold flex items-center gap-2">
-                    <RefreshCw className="w-5 h-5 text-primary" />
-                    التبرعات الدورية
-                  </CardTitle>
-                  <Badge variant="secondary">{activeRecurring.length} اشتراك نشط</Badge>
-                </div>
-                <CardDescription>اشتراكاتك الشهرية والأسبوعية المتكررة</CardDescription>
-              </CardHeader>
-              <CardContent>
-                {recurring.length === 0 ? (
-                  <div className="text-center py-12">
-                    <RefreshCw className="w-12 h-12 text-muted-foreground/30 mx-auto mb-3" />
-                    <p className="text-muted-foreground font-medium mb-2">لا يوجد اشتراكات دورية بعد</p>
-                    <p className="text-xs text-muted-foreground mb-4">يمكنك تفعيل التبرع الشهري أو الأسبوعي من صفحة التبرع</p>
-                    <Link href="/donate">
-                      <Button variant="outline" className="gap-2"><RefreshCw className="w-4 h-4" />اشترك الآن</Button>
-                    </Link>
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    {recurring.map((r: any, i: number) => (
-                      <div key={r._id || i} className="p-4 rounded-xl border" data-testid={`recurring-row-${i}`}>
-                        <div className="flex items-center justify-between flex-wrap gap-3">
-                          <div className="flex items-center gap-3">
-                            <div className={cn("p-2.5 rounded-xl", {
-                              "bg-green-100 text-green-700": r.status === "active",
-                              "bg-amber-100 text-amber-700": r.status === "paused",
-                              "bg-red-100 text-red-700": r.status === "cancelled",
-                            })}>
-                              <RefreshCw className="w-5 h-5" />
-                            </div>
-                            <div>
-                              <p className="font-bold text-sm">{Number(r.amount || 0).toLocaleString("ar-SA")} ريال / {r.frequency === "monthly" ? "شهر" : "أسبوع"}</p>
-                              <p className="text-xs text-muted-foreground">
-                                {donationTypeLabel(r.type)}
-                                {r.nextChargeDate && ` — الدفعة القادمة: ${new Date(r.nextChargeDate).toLocaleDateString("ar-SA")}`}
-                              </p>
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <Badge className={cn("text-xs", {
-                              "bg-green-100 text-green-700": r.status === "active",
-                              "bg-amber-100 text-amber-700": r.status === "paused",
-                              "bg-red-100 text-red-700": r.status === "cancelled",
-                            })}>
-                              {r.status === "active" ? "نشط" : r.status === "paused" ? "موقوف" : "ملغي"}
-                            </Badge>
-                            {r.status !== "cancelled" && (
-                              <DropdownMenu>
-                                <DropdownMenuTrigger asChild>
-                                  <Button size="sm" variant="outline" className="gap-1 h-8 text-xs text-primary border-primary/30 hover:bg-primary/5"
-                                    data-testid={`button-calendar-recurring-${i}`}>
-                                    <CalendarPlus className="w-3 h-3" /> أضف للتقويم
-                                  </Button>
-                                </DropdownMenuTrigger>
-                                <DropdownMenuContent align="end" className="w-56" style={{ direction: "rtl" }}>
-                                  <DropdownMenuLabel className="text-xs text-muted-foreground">اختر تقويمك</DropdownMenuLabel>
-                                  <DropdownMenuSeparator />
-                                  <DropdownMenuItem
-                                    className="gap-2 cursor-pointer"
-                                    onClick={() => window.open(getGoogleCalendarLink(r), "_blank")}
-                                    data-testid={`button-gcal-recurring-${i}`}
-                                  >
-                                    <CalendarCheck className="w-4 h-4 text-blue-600" />
-                                    <span>Google Calendar</span>
-                                  </DropdownMenuItem>
-                                  <DropdownMenuItem
-                                    className="gap-2 cursor-pointer"
-                                    onClick={() => downloadICS(r)}
-                                    data-testid={`button-ics-recurring-${i}`}
-                                  >
-                                    <CalendarPlus className="w-4 h-4 text-gray-600" />
-                                    <div className="flex flex-col">
-                                      <span>تقويم آيفون / أندرويد</span>
-                                      <span className="text-[10px] text-muted-foreground">تنزيل ملف .ics</span>
-                                    </div>
-                                  </DropdownMenuItem>
-                                  <DropdownMenuSeparator />
-                                  <div className="px-2 py-1.5">
-                                    <p className="text-[10px] text-muted-foreground leading-relaxed">
-                                      سيُضاف حدث متكرر مع تذكير قبل يوم من كل دفعة
-                                    </p>
-                                  </div>
-                                </DropdownMenuContent>
-                              </DropdownMenu>
-                            )}
-                            {r.status === "active" && (
-                              <Button size="sm" variant="outline" className="gap-1 h-8 text-xs"
-                                onClick={() => updateRecurringMutation.mutate({ id: r._id, status: "paused" })}
-                                disabled={updateRecurringMutation.isPending}
-                                data-testid={`button-pause-recurring-${i}`}
-                              >
-                                <Pause className="w-3 h-3" /> إيقاف مؤقت
-                              </Button>
-                            )}
-                            {r.status === "paused" && (
-                              <Button size="sm" variant="outline" className="gap-1 h-8 text-xs text-green-700 border-green-300"
-                                onClick={() => updateRecurringMutation.mutate({ id: r._id, status: "active" })}
-                                disabled={updateRecurringMutation.isPending}
-                                data-testid={`button-resume-recurring-${i}`}
-                              >
-                                <Play className="w-3 h-3" /> استئناف
-                              </Button>
-                            )}
-                            {r.status !== "cancelled" && (
-                              <Button size="sm" variant="ghost" className="gap-1 h-8 text-xs text-red-600 hover:bg-red-50"
-                                onClick={() => deleteRecurringMutation.mutate(r._id)}
-                                disabled={deleteRecurringMutation.isPending}
-                                data-testid={`button-cancel-recurring-${i}`}
-                              >
-                                <Ban className="w-3 h-3" /> إلغاء
-                              </Button>
-                            )}
-                          </div>
-                        </div>
-                        {r.chargeCount > 0 && (
-                          <div className="mt-3 pt-3 border-t flex items-center gap-4 text-xs text-muted-foreground">
-                            <span>عدد الدفعات: <b className="text-foreground">{r.chargeCount}</b></span>
-                            <span>الإجمالي المدفوع: <b className="text-primary">{Number(r.totalCharged || 0).toLocaleString("ar-SA")} ر.س</b></span>
+                        {(Number(item.chargeCount) > 0 || Number(item.totalCharged) > 0) && (
+                          <div className="mt-4 grid grid-cols-2 gap-3 border-t border-[#eeebe3] pt-4 sm:max-w-sm">
+                            <div><p className="text-[11px] text-[#858d88]">عدد الدفعات</p><p className="mt-1 font-bold text-[#2d414d]">{formatMoney(Number(item.chargeCount || 0))}</p></div>
+                            <div><p className="text-[11px] text-[#858d88]">إجمالي المدفوع</p><p className="mt-1 font-bold text-[#45645d]">{formatMoney(Number(item.totalCharged || 0))} ر.س</p></div>
                           </div>
                         )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          </TabsContent>
-
-          {/* ── Tab: Points ── */}
-          <TabsContent value="points">
-            <div className="space-y-4">
-              {/* Points hero */}
-              <Card className="border-0 shadow-sm overflow-hidden">
-                <div className="p-6 text-center" style={{ background: "linear-gradient(135deg, hsl(38 85% 40%) 0%, hsl(38 85% 55%) 100%)" }}>
-                  <div className="text-5xl font-black text-white mb-1">{(user.points || 0).toLocaleString("ar-SA")}</div>
-                  <p className="text-white/80 text-sm">نقطة عطاء</p>
-                  <Badge className={cn("mt-3 font-bold text-sm", tier.color)}>
-                    {tier.icon} المستوى {tier.label}
-                  </Badge>
+                      </article>
+                    );
+                  })}
                 </div>
-                <CardContent className="p-5">
-                  <div className="grid grid-cols-3 gap-4 text-center">
-                    <div>
-                      <p className="text-xs text-muted-foreground mb-1">النقاط من التبرعات</p>
-                      <p className="font-black text-lg text-yellow-600">{(confirmedDonations.reduce((s: number, d: any) => s + (d.amount || 0), 0) * 10).toLocaleString("ar-SA")}</p>
-                    </div>
-                    <div>
-                      <p className="text-xs text-muted-foreground mb-1">المستوى التالي</p>
-                      <p className="font-black text-lg text-primary">
-                        {(user.points || 0) < 5000 ? "5,000" :
-                         (user.points || 0) < 20000 ? "20,000" :
-                         (user.points || 0) < 50000 ? "50,000" : "MAX"} نقطة
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-xs text-muted-foreground mb-1">معدل الاكتساب</p>
-                      <p className="font-black text-lg text-green-600">10 نقطة / ريال</p>
-                    </div>
+              )}
+            </section>
+          )}
+
+          {activeTab === "points" && (
+            <div role="tabpanel" className="grid gap-4 lg:grid-cols-[.82fr_1.18fr]">
+              <section className="overflow-hidden rounded-[1.6rem] border border-[#263a48] bg-[#273a48] text-white shadow-[0_10px_30px_rgba(39,58,72,.12)]">
+                <div className="relative overflow-hidden p-6 sm:p-7">
+                  <div className="profile-grain absolute inset-0 opacity-35" aria-hidden="true" />
+                  <div className="absolute -left-14 -top-16 h-52 w-52 rounded-full border border-white/10" aria-hidden="true" />
+                  <div className="relative">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/10 text-[#e3b89a]"><Award className="h-5 w-5" /></span>
+                    <p className="mt-5 text-sm text-white/65">رصيدك من نقاط العطاء</p>
+                    <p className="mt-1 text-4xl font-black">{formatMoney(points)} <span className="text-sm text-white/65">نقطة</span></p>
+                    <span className="mt-4 inline-flex rounded-full border border-[#e3b89a]/30 bg-[#e3b89a]/10 px-3 py-1 text-xs font-bold text-[#f0c5a6]">المستوى {tier.label}</span>
                   </div>
-                </CardContent>
-              </Card>
-
-              {/* How to earn */}
-              <Card className="border-0 shadow-sm">
-                <CardHeader className="pb-3">
-                  <CardTitle className="text-base font-bold flex items-center gap-2">
-                    <Gift className="w-5 h-5 text-yellow-500" />
-                    كيف تكسب نقاطاً؟
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-3">
+                </div>
+                <div className="grid grid-cols-2 gap-4 border-t border-white/10 bg-white/[.04] p-5">
+                  <div><p className="text-xs text-white/55">نقاط التبرعات المؤكدة</p><p className="mt-1 font-black text-[#f0c5a6]">{formatMoney(confirmedAmount * 10)}</p></div>
+                  <div><p className="text-xs text-white/55">المستوى التالي</p><p className="mt-1 font-black text-white">{tier.next ? `${formatMoney(tier.next)} نقطة` : "أعلى مستوى"}</p></div>
+                </div>
+              </section>
+              <section className="rounded-[1.6rem] border border-[#e3ded2] bg-[#fcfaf5] p-5 shadow-[0_8px_28px_rgba(42,54,54,.035)] sm:p-6">
+                <SectionHeading eyebrow="محطات عطائك" title="مستويات التقدير" detail="تُحتسب بحسب رصيد نقاطك" />
+                <div className="space-y-2">
                   {[
-                    { icon: Heart, label: "كل تبرع مؤكد", points: "10 نقطة / ريال", color: "text-red-500 bg-red-50" },
-                    { icon: RefreshCw, label: "التبرع الشهري المنتظم", points: "+20% مكافأة", color: "text-green-600 bg-green-50" },
-                    { icon: Star, label: "التبرع في المناسبات (رمضان)", points: "+50% مكافأة", color: "text-yellow-600 bg-yellow-50" },
-                    { icon: TrendingUp, label: "أول تبرع لك", points: "500 نقطة مكافأة", color: "text-blue-600 bg-blue-50" },
-                  ].map((item, i) => (
-                    <div key={i} className="flex items-center justify-between p-3 rounded-xl bg-muted/30">
-                      <div className="flex items-center gap-3">
-                        <div className={cn("w-8 h-8 rounded-lg flex items-center justify-center", item.color)}>
-                          <item.icon className="w-4 h-4" />
-                        </div>
-                        <p className="text-sm font-medium">{item.label}</p>
+                    { name: "برونزي", range: "0 – 4,999", min: 0, tone: "bg-[#f4e6df] text-[#9d604b]" },
+                    { name: "فضي", range: "5,000 – 19,999", min: 5000, tone: "bg-[#e8ebeb] text-[#5b6a6c]" },
+                    { name: "ذهبي", range: "20,000 – 49,999", min: 20000, tone: "bg-[#f3eadb] text-[#8b7044]" },
+                    { name: "بلاتيني", range: "50,000 فأكثر", min: 50000, tone: "bg-[#e4e9e8] text-[#526965]" },
+                  ].map((level) => {
+                    const current = points >= level.min && (level.min === 50000 || points < ([5000, 20000, 50000].find((threshold) => threshold > level.min) || Infinity));
+                    return (
+                      <div key={level.name} className={cn("flex items-center justify-between rounded-xl border px-4 py-3", current ? "border-[#cbd8d0] bg-[#eef3ef]" : "border-[#ebe7de] bg-[#f8f6f0]")}>
+                        <div className="flex items-center gap-3"><span className={cn("h-2.5 w-2.5 rounded-full", current ? "bg-[#b6634b]" : "bg-[#c9c8bf]")} /><div><p className="text-sm font-bold text-[#344a52]">{level.name}</p><p className="text-xs text-[#89918c]">{level.range} نقطة</p></div></div>
+                        {current && <Badge className={cn("border-0", level.tone)}>مستواك</Badge>}
                       </div>
-                      <Badge variant="secondary" className="font-bold text-xs">{item.points}</Badge>
-                    </div>
-                  ))}
-                </CardContent>
-              </Card>
-
-              {/* Tiers */}
-              <Card className="border-0 shadow-sm">
-                <CardHeader className="pb-3">
-                  <CardTitle className="text-base font-bold flex items-center gap-2">
-                    <Award className="w-5 h-5 text-amber-500" />
-                    مستويات الداعمين
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-2">
-                  {[
-                    { label: "برونزي", range: "0 – 4,999", icon: "🥉", color: "bg-amber-100 text-amber-700", min: 0 },
-                    { label: "فضي", range: "5,000 – 19,999", icon: "🥈", color: "bg-gray-100 text-gray-700", min: 5000 },
-                    { label: "ذهبي", range: "20,000 – 49,999", icon: "🥇", color: "bg-yellow-100 text-yellow-700", min: 20000 },
-                    { label: "بلاتيني", range: "+50,000", icon: "💎", color: "bg-purple-100 text-purple-700", min: 50000 },
-                  ].map((t, i) => (
-                    <div key={i} className={cn("flex items-center justify-between p-3 rounded-xl border-2", (user.points || 0) >= t.min ? "border-primary/20" : "border-transparent bg-muted/20")}>
-                      <div className="flex items-center gap-3">
-                        <span className="text-2xl">{t.icon}</span>
-                        <div>
-                          <p className="font-bold text-sm">{t.label}</p>
-                          <p className="text-xs text-muted-foreground">{t.range} نقطة</p>
-                        </div>
-                      </div>
-                      {(user.points || 0) >= t.min && <Badge className="bg-primary text-white text-xs">مستواك الحالي</Badge>}
-                    </div>
-                  ))}
-                </CardContent>
-              </Card>
+                    );
+                  })}
+                </div>
+                <p className="mt-4 flex items-center gap-2 text-xs text-[#858d88]"><Sparkles className="h-4 w-4 text-[#b6634b]" /> يتقدم مستوى عطائك مع نمو رصيد النقاط.</p>
+              </section>
             </div>
-          </TabsContent>
+          )}
 
-          {/* ── Tab: Security ── */}
-          <TabsContent value="settings">
-            <Card className="border-0 shadow-sm">
-              <CardHeader>
-                <CardTitle className="text-base font-bold flex items-center gap-2">
-                  <Shield className="w-5 h-5 text-primary" />
-                  الأمان والخصوصية
-                </CardTitle>
-                <CardDescription>تحكم في طرق الدخول وظهور معلوماتك</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-6">
-                <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-                  الدخول بالبصمة غير متاح حالياً. استخدم رقم الجوال وكلمة المرور حتى يكتمل التحقق الآمن من الجهاز.
-                </div>
-
-                {/* Public profile toggle */}
-                <div className="flex items-center justify-between py-4 border-t">
-                  <div className="space-y-1">
-                    <Label htmlFor="public-profile" className="text-base font-medium">الظهور في قائمة الشرف</Label>
-                    <p className="text-sm text-muted-foreground">عند التفعيل يظهر اسمك في صفحة قائمة الشرف العامة</p>
+          {activeTab === "privacy" && (
+            <section role="tabpanel" className="rounded-[1.6rem] border border-[#e3ded2] bg-[#fcfaf5] p-5 shadow-[0_8px_28px_rgba(42,54,54,.035)] sm:p-7">
+              <SectionHeading eyebrow="قرارك بيدك" title="الخصوصية والظهور" detail="يمكنك تغيير اختيارك في أي وقت" />
+              <div className="rounded-2xl border border-[#e7e2d8] bg-[#f7f5ef] p-4 sm:p-5">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="flex min-w-0 items-start gap-3">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#e6ece9] text-[#54746b]">{user.isPublicDonor ? <Eye className="h-[18px] w-[18px]" /> : <EyeOff className="h-[18px] w-[18px]" />}</span>
+                    <div className="space-y-1">
+                      <Label htmlFor="public-profile" className="text-sm font-bold text-[#344a52]">الظهور في قائمة الشرف</Label>
+                      <p className="max-w-lg text-xs leading-relaxed text-[#7e8884]">عند التفعيل، يظهر اسمك ضمن قائمة الشرف العامة. لا يظهر رقم جوالك.</p>
+                    </div>
                   </div>
-                  <Switch id="public-profile" checked={user.isPublicDonor || false} onCheckedChange={checked => togglePrivacy(checked)} />
+                  <Switch id="public-profile" checked={user.isPublicDonor || false} onCheckedChange={setPrivacy} />
                 </div>
-              </CardContent>
-            </Card>
-          </TabsContent>
-        </Tabs>
+              </div>
+              <div className="mt-4 flex items-start gap-3 rounded-xl border border-[#e5e2d9] bg-white/70 p-4 text-sm text-[#727e7b]">
+                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#54746b]" />
+                <p>بيانات حسابك محفوظة، واختيارك للظهور لا يغيّر سجل التبرعات أو تفاصيله الخاصة.</p>
+              </div>
+            </section>
+          )}
+        </section>
 
-        {/* Quick action */}
-        <div className="mt-6 flex justify-end">
-          <Link href="/donate">
-            <Button className="gap-2 shadow-sm">
-              <Heart className="w-4 h-4" />
-              تبرع جديد
-            </Button>
-          </Link>
+        <div className="mt-7 flex flex-col items-start justify-between gap-3 rounded-2xl border border-[#e3ded2] bg-[#eae8df] px-5 py-4 sm:flex-row sm:items-center">
+          <div><p className="font-bold text-[#344a52]">شكراً لأنك جزء من أثر طويق</p><p className="mt-1 text-xs text-[#7d8581]">يمكنك متابعة عطائك أو مواصلته متى شئت.</p></div>
+          <Link href="/donate" className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#273a48] px-4 text-sm font-bold text-white transition hover:bg-[#1e303d]"><Heart className="h-4 w-4" /> تبرع جديد</Link>
         </div>
       </main>
-
       <Footer />
     </div>
   );
