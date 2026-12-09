@@ -229,7 +229,7 @@ export default function AdminWhatsApp() {
                 <h2 className="font-bold">المجيب الذكي</h2>
               </div>
               <Button size="sm" variant={status?.assistantEnabled ? "default" : "outline"} onClick={toggleAssistant}
-                disabled={!status?.aiConfigured || status?.connection !== "connected" || mutation.isPending}>
+                disabled={!status?.aiConfigured || mutation.isPending}>
                 {status?.assistantEnabled ? "مفعّل" : "متوقف"}
               </Button>
             </div>

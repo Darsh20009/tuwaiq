@@ -313,9 +313,6 @@ export function registerWhatsAppRoutes(app: Express, requireRole: (...roles: str
     if (typeof req.body?.enabled !== "boolean") {
       return res.status(400).json({ message: "إعداد المجيب غير صالح." });
     }
-    if (req.body.enabled && !(await workerIsReady())) {
-      return res.status(503).json({ message: "عامل واتساب غير متصل حاليًا." });
-    }
     if (req.body.enabled) {
       const workerStatus = await whatsappStatus.findOne({ _id: "main" });
       if (!workerStatus?.aiConfigured) {
