@@ -70,7 +70,7 @@ import { LEGACY_CAMPAIGN_DEFAULTS } from "@shared/campaign-catalog";
 import { calculateDonationTotals } from "@shared/donation-totals";
 import { hashPasswordResetCode, normalizeMobileNumber, timingSafeHexEqual, toPublicUser, verifyStoredPassword } from "./core/authSecurity";
 import { registerWhatsAppRoutes } from "./modules/whatsapp/whatsapp.routes";
-import { ensureWhatsAppIndexes, isWhatsAppProductionEnabled } from "./modules/whatsapp/whatsapp-store";
+import { ensureWhatsAppIndexes, isWhatsAppEnabled } from "./modules/whatsapp/whatsapp-store";
 
 // Simple in-memory rate limiter for sensitive endpoints
 const resetRateLimits = new Map<string, { count: number; resetAt: number }>();
@@ -131,7 +131,7 @@ export async function registerRoutes(
 ): Promise<Server> {
   // Connect mail logging to MongoDB
   setMailDb(db);
-  if (isWhatsAppProductionEnabled()) await ensureWhatsAppIndexes();
+  if (isWhatsAppEnabled()) await ensureWhatsAppIndexes();
   registerWhatsAppRoutes(app, requireRole);
 
   // Session and passport are initialized in index.ts before module routes

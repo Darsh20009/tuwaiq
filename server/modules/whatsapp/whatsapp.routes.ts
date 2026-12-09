@@ -5,7 +5,7 @@ import { UserModel } from "../../models/User.model";
 import { normalizeMobileNumber, hashPasswordResetCode, timingSafeHexEqual, toPublicUser } from "../../core/authSecurity";
 import {
   enqueueWhatsAppMessage,
-  isWhatsAppProductionEnabled,
+  isWhatsAppEnabled,
   normalizeWhatsAppPhone,
   whatsappConversations,
   whatsappJobs,
@@ -69,8 +69,8 @@ export function registerWhatsAppRoutes(app: Express, requireRole: (...roles: str
   const adminOnly = requireRole("admin");
   const staffOnly = requireRole("admin", "manager");
   const productionEnabled: RequestHandler = (_req, res, next) => {
-    if (!isWhatsAppProductionEnabled()) {
-      return res.status(503).json({ message: "خدمة واتساب الإنتاجية غير مفعّلة في هذه البيئة." });
+    if (!isWhatsAppEnabled()) {
+      return res.status(503).json({ message: "خدمة واتساب غير مفعّلة في هذه البيئة." });
     }
     next();
   };
@@ -292,6 +292,23 @@ export function registerWhatsAppRoutes(app: Express, requireRole: (...roles: str
     res.json({ enabled: req.body.enabled });
   });
 
+  app.post("/api/admin/whatsapp/reconnect", productionEnabled, adminOnly, async (req, res) => {
+    const resetAuth = req.body?.resetAuth === true;
+    await whatsappStatus.updateOne(
+      { _id: "main" },
+      {
+        $set: {
+          reconnectRequestedAt: new Date(),
+          reconnectResetAuth: resetAuth,
+          updatedAt: new Date(),
+        },
+        $setOnInsert: { createdAt: new Date() },
+      },
+      { upsert: true },
+    );
+    res.json({ requested: true, resetAuth });
+  });
+
   app.patch("/api/admin/whatsapp/assistant", productionEnabled, adminOnly, async (req, res) => {
     if (typeof req.body?.enabled !== "boolean") {
       return res.status(400).json({ message: "إعداد المجيب غير صالح." });
@@ -302,7 +319,7 @@ export function registerWhatsAppRoutes(app: Express, requireRole: (...roles: str
     if (req.body.enabled) {
       const workerStatus = await whatsappStatus.findOne({ _id: "main" });
       if (!workerStatus?.aiConfigured) {
-        return res.status(503).json({ message: "أضف OPENAI_API_KEY إلى إعدادات العامل في Render أولاً." });
+        return res.status(503).json({ message: "المجيب الذكي غير مهيّأ في بيئة العامل حاليًا." });
       }
     }
     await whatsappSettings.updateOne(

@@ -10,7 +10,7 @@ import { sendEmail, emailTemplates } from "../../mail";
 import { generateCertificatePDF, generateInvoicePDF } from "../../pdf";
 import { fireNotify, fireNotifyAdmins } from "../../core/notifications";
 import { sendPurchaseCAPIEvents } from "../../capi";
-import { enqueueWhatsAppMessage, isWhatsAppProductionEnabled } from "../whatsapp/whatsapp-store";
+import { enqueueWhatsAppMessage, isWhatsAppEnabled } from "../whatsapp/whatsapp-store";
 
 function computeLevel(total: number): string {
   if (total >= 100000) return "diamond";
@@ -369,7 +369,7 @@ export async function updateDonationStatus(filter: Record<string, any>, status: 
 }
 
 async function queueWhatsAppDonationReceipt(donation: IDonation) {
-  if (!isWhatsAppProductionEnabled()) return;
+  if (!isWhatsAppEnabled()) return;
   let phone = donation.donorPhone;
   if (!phone && donation.userId) {
     const donor = await UserModel.findById(donation.userId).select("mobile phone").lean();

@@ -32,6 +32,13 @@ export function isWhatsAppProductionEnabled() {
   return process.env.NODE_ENV === "production" && process.env.WHATSAPP_SEND_ENABLED === "true";
 }
 
+export function isWhatsAppEnabled() {
+  return (
+    isWhatsAppProductionEnabled() ||
+    (process.env.NODE_ENV !== "test" && process.env.WHATSAPP_DEV_LIVE_TEST === "true")
+  );
+}
+
 export async function ensureWhatsAppIndexes() {
   await Promise.all([
     whatsappJobs.createIndex({ dedupeKey: 1 }, { unique: true }),

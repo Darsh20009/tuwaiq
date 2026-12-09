@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { QRCodeSVG } from "qrcode.react";
-import { Bot, CheckCircle2, CircleAlert, Loader2, MessageCircle, Send, UserRound } from "lucide-react";
+import { Bot, CheckCircle2, CircleAlert, Loader2, MessageCircle, RefreshCw, Send, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
@@ -145,6 +145,23 @@ export default function AdminWhatsApp() {
     });
   };
 
+  const requestReconnect = (resetAuth = false) => {
+    mutation.mutate(
+      {
+        url: "/api/admin/whatsapp/reconnect",
+        method: "POST",
+        body: { resetAuth },
+      },
+      {
+        onSuccess: () => {
+          toast({
+            title: resetAuth ? "جارٍ إعادة تهيئة الجلسة وتوليد QR جديد" : "جارٍ إعادة الاتصال وتحديث QR",
+          });
+        },
+      } as any,
+    );
+  };
+
   return (
     <div className="mx-auto w-full max-w-7xl space-y-5 p-4 md:p-6" dir="rtl">
       <header className="flex flex-wrap items-center justify-between gap-4">
@@ -152,12 +169,12 @@ export default function AdminWhatsApp() {
           <div className="rounded-xl bg-emerald-100 p-3 text-emerald-800"><MessageCircle className="h-6 w-6" /></div>
           <div>
             <h1 className="text-2xl font-bold">واتساب ودعم العملاء</h1>
-            <p className="mt-1 text-sm text-muted-foreground">عامل Render يرسل الرسائل من الطابور ويستقبل المحادثات.</p>
+            <p className="mt-1 text-sm text-muted-foreground">ربط رقم واتساب، إدارة طابور الإرسال، والرد على المحادثات.</p>
           </div>
         </div>
         <div className="flex items-center gap-2 rounded-lg border bg-white px-3 py-2 text-sm">
           {status?.connection === "connected" ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : <CircleAlert className="h-4 w-4 text-amber-600" />}
-          <span>{statusUnavailable ? "عامل الإنتاج غير متصل" : status ? connectionNames[status.connection] : "جارٍ التحقق"}</span>
+          <span>{statusUnavailable ? "عامل واتساب غير متصل" : status ? connectionNames[status.connection] : "جارٍ التحقق"}</span>
           {status?.phone && <span className="text-muted-foreground">({status.phone})</span>}
         </div>
       </header>
@@ -165,8 +182,22 @@ export default function AdminWhatsApp() {
       <div className="grid gap-4 lg:grid-cols-[330px_minmax(0,1fr)]">
         <aside className="space-y-4">
           <section className="rounded-xl border bg-white p-4 shadow-sm">
-            <h2 className="font-bold">ربط الرقم</h2>
-            <p className="mt-1 text-xs leading-5 text-muted-foreground">سيظهر QR بعد تشغيل عامل Render. امسحه بهاتف الجمعية من «الأجهزة المرتبطة».</p>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-bold">ربط الرقم</h2>
+              {!statusUnavailable && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => requestReconnect(status?.connection === "logged_out" || status?.connection === "connected")}
+                  disabled={mutation.isPending}
+                  className="gap-1.5 text-xs"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${mutation.isPending ? "animate-spin" : ""}`} />
+                  {status?.connection === "connected" ? "تغيير الرقم" : "تحديث QR"}
+                </Button>
+              )}
+            </div>
+            <p className="mt-1 text-xs leading-5 text-muted-foreground">امسح رمز QR بهاتف الجمعية من واتساب ← الأجهزة المرتبطة.</p>
             {status?.qr ? (
               <div className="mt-4 flex flex-col items-center gap-2 rounded-lg border border-dashed p-4">
                 <QRCodeSVG value={status.qr} size={208} level="M" />
@@ -175,12 +206,12 @@ export default function AdminWhatsApp() {
             ) : (
               <div className="mt-4 rounded-lg bg-slate-50 p-4 text-sm text-muted-foreground">
                 {statusUnavailable
-                  ? "لا يوجد عامل واتساب إنتاجي متصل بهذه المعاينة؛ لذلك لا يوجد QR هنا."
+                  ? "خدمة واتساب غير مفعّلة في هذه البيئة حاليًا."
                   : status?.connection === "connected"
-                    ? "تم ربط الرقم. سيعاد الاتصال تلقائيًا بعد إعادة تشغيل العامل."
+                    ? "تم ربط الرقم بنجاح. سيعاد الاتصال تلقائيًا عند إعادة تشغيل العامل."
                     : status?.connection === "qr"
-                      ? "انتهت صلاحية QR. أعد تشغيل العامل في Render لعرض رمز جديد."
-                      : "العامل غير متصل. سيظهر QR بعد نشره وتشغيله في Render."}
+                      ? "انتهت صلاحية QR. اضغط «تحديث QR» لتوليد رمز جديد."
+                      : "جارٍ تجهيز الاتصال وعرض رمز QR..."}
               </div>
             )}
             {status?.lastError && <p className="mt-3 rounded-lg bg-red-50 p-3 text-xs text-red-700">{status.lastError}</p>}

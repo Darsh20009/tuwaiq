@@ -1,12 +1,12 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import makeWASocket, { DisconnectReason, useMultiFileAuthState } from "@whiskeysockets/baileys";
+import makeWASocket, { DisconnectReason, fetchLatestBaileysVersion, useMultiFileAuthState } from "@whiskeysockets/baileys";
 import { connectToMongo, db } from "./db";
 import {
   enqueueWhatsAppMessage,
   ensureWhatsAppIndexes,
-  isWhatsAppProductionEnabled,
+  isWhatsAppEnabled,
   whatsappConversations,
   whatsappJobs,
   whatsappMessages,
@@ -187,13 +187,14 @@ async function startWhatsAppSocket(): Promise<void> {
     await fs.mkdir(authDir, { recursive: true, mode: 0o700 });
     await fs.chmod(authDir, 0o700).catch(() => {});
     const { state, saveCreds } = await useMultiFileAuthState(authDir);
+    const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: undefined }));
     await writeStatus({ connection: "connecting", qr: null, lastError: null, workerId });
 
     const nextSocket = makeWASocket({
       auth: state,
+      ...(version ? { version } : {}),
       markOnlineOnConnect: false,
       syncFullHistory: false,
-      shouldSyncHistoryMessage: () => false,
     });
     socket = nextSocket;
 
@@ -380,15 +381,58 @@ async function sendNextQueuedMessage() {
   }
 }
 
+let handlingReconnectRequest = false;
+
+async function checkReconnectRequest() {
+  if (handlingReconnectRequest || stopping) return;
+  handlingReconnectRequest = true;
+  try {
+    const status = await whatsappStatus.findOne({ _id: "main" });
+    if (!status?.reconnectRequestedAt) return;
+    const resetAuth = status.reconnectResetAuth === true;
+    await whatsappStatus.updateOne(
+      { _id: "main" },
+      { $unset: { reconnectRequestedAt: "", reconnectResetAuth: "" }, $set: { updatedAt: new Date() } },
+    );
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    connected = false;
+    const prevSocket = socket;
+    socket = null;
+    try {
+      prevSocket?.end?.(new Error("Reconnect requested by admin"));
+    } catch {}
+    if (resetAuth) {
+      await fs.rm(authDir, { recursive: true, force: true }).catch(() => {});
+    }
+    reconnectAttempt = 0;
+    await startWhatsAppSocket();
+  } catch (error: any) {
+    console.error("[WhatsApp Worker] Reconnect request failed:", error?.message || "unknown error");
+  } finally {
+    handlingReconnectRequest = false;
+  }
+}
+
 async function main() {
-  if (!isWhatsAppProductionEnabled()) {
-    throw new Error("Set NODE_ENV=production and WHATSAPP_SEND_ENABLED=true before starting the WhatsApp worker");
+  if (!isWhatsAppEnabled()) {
+    throw new Error("Set NODE_ENV=production and WHATSAPP_SEND_ENABLED=true (or WHATSAPP_DEV_LIVE_TEST=true) before starting the WhatsApp worker");
   }
   if (!process.env.MONGODB_URI) throw new Error("MONGODB_URI is required for the WhatsApp worker");
   await connectToMongo();
   await ensureWhatsAppIndexes();
 
-  const acquired = await claimWorkerLease();
+  let acquired = false;
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    acquired = await claimWorkerLease();
+    if (acquired) break;
+    if (attempt === 0) {
+      console.log("[WhatsApp Worker] Waiting for previous worker session lease to clear...");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+  }
   if (!acquired) throw new Error("Another WhatsApp worker already owns the session lease");
 
   await whatsappJobs.updateMany(
@@ -415,7 +459,11 @@ async function main() {
         console.error("[WhatsApp Worker] Session lease was lost; stopping to prevent duplicate sends.");
         void shutdown();
       } else {
-        void writeStatus({ workerHeartbeatAt: new Date(), workerId });
+        void writeStatus({
+          workerHeartbeatAt: new Date(),
+          workerId,
+          aiConfigured: Boolean(process.env.OPENAI_API_KEY),
+        });
       }
     }).catch((error) => {
       console.error("[WhatsApp Worker] Lease update failed:", error?.message || "unknown error");
@@ -432,6 +480,10 @@ async function main() {
   setInterval(() => {
     void processDueAssistantReply();
   }, 1_000);
+
+  setInterval(() => {
+    void checkReconnectRequest();
+  }, 2_000);
 
   console.log("[WhatsApp Worker] Ready; one outbound message will be sent at least every two seconds.");
 }
