@@ -4,7 +4,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   Award, CalendarDays, CalendarPlus, Check, CheckCircle2, ChevronLeft,
   CircleAlert, Clock3, Coins, Edit3, Eye, EyeOff, Heart, History,
-  LockKeyhole, Pause, Play, RefreshCw, ShieldCheck, Sparkles, UserRound,
+  KeyRound, LockKeyhole, Pause, Play, RefreshCw, ShieldCheck, Sparkles, UserRound,
   X, XCircle,
 } from "lucide-react";
 import type { Donation } from "@shared/schema";
@@ -36,7 +36,7 @@ type Recurring = {
   totalCharged?: number;
   duration?: number;
 };
-type TabKey = "donations" | "recurring" | "points" | "privacy";
+type TabKey = "donations" | "recurring" | "points" | "privacy" | "security";
 
 const formatMoney = (value: number) => Number(value || 0).toLocaleString("ar-SA");
 const formatDate = (value?: string | Date) => {
@@ -103,6 +103,7 @@ const tabs: { key: TabKey; label: string; icon: typeof History }[] = [
   { key: "recurring", label: "الدعم المنتظم", icon: RefreshCw },
   { key: "points", label: "نقاطي ومستواي", icon: Coins },
   { key: "privacy", label: "الخصوصية", icon: LockKeyhole },
+  { key: "security", label: "كلمة المرور", icon: KeyRound },
 ];
 
 function SectionHeading({ eyebrow, title, detail }: { eyebrow: string; title: string; detail?: string }) {
@@ -124,6 +125,11 @@ export default function Profile() {
   const [activeTab, setActiveTab] = useState<TabKey>("donations");
   const [isEditing, setIsEditing] = useState(false);
   const [editName, setEditName] = useState("");
+  const [passwordForm, setPasswordForm] = useState({
+    currentPassword: "",
+    newPassword: "",
+    confirmPassword: "",
+  });
 
   const {
     data: donationData = [], isLoading: donationsLoading, isError: donationsError,
@@ -154,6 +160,20 @@ export default function Profile() {
     },
   });
   const recurring = Array.isArray(recurringData) ? recurringData : [];
+  const {
+    data: passwordStatus,
+    isLoading: passwordStatusLoading,
+    isError: passwordStatusError,
+    refetch: refetchPasswordStatus,
+  } = useQuery<{ hasPassword: boolean }>({
+    queryKey: ["/api/user/password-status"],
+    enabled: !!user,
+    queryFn: async () => {
+      const response = await fetch("/api/user/password-status", { credentials: "include" });
+      if (!response.ok) throw new Error("تعذر تحميل حالة كلمة المرور");
+      return response.json();
+    },
+  });
 
   const profileMutation = useMutation({
     mutationFn: async (data: { name: string }) => {
@@ -166,6 +186,19 @@ export default function Profile() {
       toast({ title: "تم تحديث بياناتك", description: "حُفظ الاسم الجديد بنجاح." });
     },
     onError: (error: Error) => toast({ title: "تعذر حفظ التعديلات", description: error.message, variant: "destructive" }),
+  });
+  const passwordMutation = useMutation({
+    mutationFn: async (data: typeof passwordForm) => {
+      const response = await apiRequest("POST", "/api/user/password", data);
+      return response.json();
+    },
+    onSuccess: () => {
+      queryClient.setQueryData(["/api/user/password-status"], { hasPassword: true });
+      queryClient.invalidateQueries({ queryKey: ["/api/auth/me"] });
+      setPasswordForm({ currentPassword: "", newPassword: "", confirmPassword: "" });
+      toast({ title: "تم حفظ كلمة المرور", description: "يمكنك استخدامها كخيار بديل عند الدخول." });
+    },
+    onError: (error: Error) => toast({ title: "تعذر حفظ كلمة المرور", description: error.message, variant: "destructive" }),
   });
   const recurringMutation = useMutation({
     mutationFn: async ({ id, status }: { id: string; status: string }) => {
@@ -225,6 +258,22 @@ export default function Profile() {
     } catch {
       toast({ title: "تعذر تحديث الخصوصية", description: "يرجى المحاولة مرة أخرى.", variant: "destructive" });
     }
+  };
+  const savePassword = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (passwordForm.newPassword.length < 12 || passwordForm.newPassword.length > 128) {
+      toast({ title: "كلمة المرور غير صالحة", description: "اختر كلمة مرور بين 12 و128 حرفاً.", variant: "destructive" });
+      return;
+    }
+    if (passwordForm.newPassword !== passwordForm.confirmPassword) {
+      toast({ title: "كلمتا المرور غير متطابقتين", description: "أعد كتابة كلمة المرور للتأكيد.", variant: "destructive" });
+      return;
+    }
+    if (passwordStatus?.hasPassword && !passwordForm.currentPassword) {
+      toast({ title: "كلمة المرور الحالية مطلوبة", description: "أدخل كلمة المرور الحالية قبل تغييرها.", variant: "destructive" });
+      return;
+    }
+    passwordMutation.mutate(passwordForm);
   };
 
   return (
@@ -527,6 +576,96 @@ export default function Profile() {
                 <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#54746b]" />
                 <p>بيانات حسابك محفوظة، واختيارك للظهور لا يغيّر سجل التبرعات أو تفاصيله الخاصة.</p>
               </div>
+            </section>
+          )}
+
+          {activeTab === "security" && (
+            <section role="tabpanel" className="rounded-[1.6rem] border border-[#e3ded2] bg-[#fcfaf5] p-5 shadow-[0_8px_28px_rgba(42,54,54,.035)] sm:p-7">
+              <SectionHeading
+                eyebrow="أمان حسابك"
+                title={passwordStatus?.hasPassword ? "تغيير كلمة المرور" : "إضافة كلمة مرور"}
+                detail="استخدمها كخيار بديل للدخول بجانب رمز واتساب"
+              />
+              {passwordStatusLoading ? (
+                <Skeleton className="h-56 rounded-2xl" />
+              ) : passwordStatusError ? (
+                <div className="rounded-2xl border border-[#e9d4c9] bg-[#fbf3ef] px-5 py-9 text-center">
+                  <CircleAlert className="mx-auto h-7 w-7 text-[#ad6148]" />
+                  <p className="mt-3 font-bold text-[#744a3c]">تعذر تحميل إعداد الأمان</p>
+                  <Button variant="outline" className="mt-4 rounded-xl border-[#d9b5a7] text-[#8f503d]" onClick={() => refetchPasswordStatus()}>
+                    إعادة المحاولة
+                  </Button>
+                </div>
+              ) : (
+                <form onSubmit={savePassword} className="max-w-xl space-y-4 rounded-2xl border border-[#e7e2d8] bg-[#f7f5ef] p-4 sm:p-6">
+                  <p className="text-sm leading-relaxed text-[#74807e]">
+                    {passwordStatus?.hasPassword
+                      ? "لحماية حسابك، أدخل كلمة المرور الحالية ثم اختر كلمة جديدة."
+                      : "أنشئ كلمة مرور لتستخدمها عند الدخول، أو استمر باستخدام رمز واتساب."}
+                  </p>
+                  {passwordStatus?.hasPassword && (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="current-password" className="text-sm font-bold text-[#344a52]">كلمة المرور الحالية</Label>
+                      <Input
+                        id="current-password"
+                        type="password"
+                        autoComplete="current-password"
+                        maxLength={128}
+                        value={passwordForm.currentPassword}
+                        onChange={(event) => setPasswordForm((form) => ({ ...form, currentPassword: event.target.value }))}
+                        required
+                        className="h-11 rounded-xl border-[#d7d3c8] bg-white"
+                        data-testid="input-current-password"
+                      />
+                    </div>
+                  )}
+                  <div className="space-y-1.5">
+                    <Label htmlFor="new-password" className="text-sm font-bold text-[#344a52]">كلمة المرور الجديدة</Label>
+                    <Input
+                      id="new-password"
+                      type="password"
+                      autoComplete="new-password"
+                      minLength={12}
+                      maxLength={128}
+                      value={passwordForm.newPassword}
+                      onChange={(event) => setPasswordForm((form) => ({ ...form, newPassword: event.target.value }))}
+                      required
+                      className="h-11 rounded-xl border-[#d7d3c8] bg-white"
+                      data-testid="input-new-password"
+                    />
+                    <p className="text-xs text-[#858d88]">يجب أن تتكون من 12 حرفاً على الأقل.</p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="confirm-password" className="text-sm font-bold text-[#344a52]">تأكيد كلمة المرور</Label>
+                    <Input
+                      id="confirm-password"
+                      type="password"
+                      autoComplete="new-password"
+                      minLength={12}
+                      maxLength={128}
+                      value={passwordForm.confirmPassword}
+                      onChange={(event) => setPasswordForm((form) => ({ ...form, confirmPassword: event.target.value }))}
+                      required
+                      className="h-11 rounded-xl border-[#d7d3c8] bg-white"
+                      data-testid="input-confirm-password"
+                    />
+                  </div>
+                  <Button
+                    type="submit"
+                    disabled={
+                      passwordMutation.isPending ||
+                      passwordForm.newPassword.length < 12 ||
+                      passwordForm.newPassword.length > 128 ||
+                      passwordForm.newPassword !== passwordForm.confirmPassword ||
+                      Boolean(passwordStatus?.hasPassword && !passwordForm.currentPassword)
+                    }
+                    className="h-11 rounded-xl bg-[#273a48] px-5 text-white hover:bg-[#1e303d]"
+                    data-testid="button-save-password"
+                  >
+                    {passwordMutation.isPending ? "جارٍ الحفظ" : passwordStatus?.hasPassword ? "حفظ كلمة المرور الجديدة" : "إضافة كلمة مرور"}
+                  </Button>
+                </form>
+              )}
             </section>
           )}
         </section>

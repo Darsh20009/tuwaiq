@@ -164,7 +164,9 @@ export default function Login() {
   const [whatsappNeedsName, setWhatsappNeedsName] = useState(false);
   const [whatsappOtpBusy, setWhatsappOtpBusy] = useState(false);
   const [whatsappOtpError, setWhatsappOtpError] = useState("");
-  const { isPending } = useAuth();
+  const [authMode, setAuthMode] = useState<"whatsapp" | "password">("whatsapp");
+  const [password, setPassword] = useState("");
+  const { isPending, login } = useAuth();
   const queryClient = useQueryClient();
   const [, setLocation] = useLocation();
   const { toast } = useToast();
@@ -188,6 +190,7 @@ export default function Login() {
       setWhatsappNeedsName(false);
       setWhatsappOtpCode("");
       setWhatsappOtpError("");
+      setPassword("");
     } else {
       setFormData((p) => ({ ...p, [id]: value }));
     }
@@ -269,6 +272,26 @@ export default function Login() {
     }
   };
 
+  const handlePasswordLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isValidSaudiMobile(formData.mobile) || !password) return;
+    try {
+      const user = await login({ mobile: formData.mobile, password });
+      redirectAfterAuth(user.role);
+    } catch {
+      // useAuth displays the server's sign-in error in a toast.
+    }
+  };
+
+  const switchAuthMode = (mode: "whatsapp" | "password") => {
+    setAuthMode(mode);
+    setWhatsappOtpSent(false);
+    setWhatsappNeedsName(false);
+    setWhatsappOtpCode("");
+    setWhatsappOtpError("");
+    setPassword("");
+  };
+
   const inputCls = "h-11 border-gray-200 rounded-xl focus:border-primary focus:ring-primary/20 bg-white text-sm font-medium";
   const labelCls = "text-sm font-semibold text-gray-700 mb-1.5 block";
 
@@ -320,16 +343,20 @@ export default function Login() {
             <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }}>
               <div className="mb-6">
                 <h1 className="text-2xl font-black text-gray-900" style={{ fontFamily: "Cairo, Tajawal, sans-serif" }}>
-                  الدخول برقم الجوال
+                  {authMode === "password" ? "الدخول برقم الجوال وكلمة المرور" : "الدخول برقم الجوال"}
                 </h1>
                 <p className="text-sm text-gray-500 mt-1">
-                  أدخل رقم جوالك وسيصلك رمز التحقق على واتساب. إذا لم يكن لديك حساب، أنشئه بعد التحقق من رقمك.
+                  {authMode === "password"
+                    ? "أدخل بيانات الحساب المسجل. إذا لم تضبط كلمة مرور لحسابك، يمكنك الدخول برمز واتساب."
+                    : "أدخل رقم جوالك وسيصلك رمز التحقق على واتساب. إذا لم يكن لديك حساب، أنشئه بعد التحقق من رقمك."}
                 </p>
               </div>
 
-              <form onSubmit={handleVerifyWhatsAppOtp} className="space-y-4">
+              <form onSubmit={authMode === "password" ? handlePasswordLogin : handleVerifyWhatsAppOtp} className="space-y-4">
                 <div>
-                  <label className={labelCls} htmlFor="mobile">رقم الجوال (واتساب)</label>
+                  <label className={labelCls} htmlFor="mobile">
+                    {authMode === "password" ? "رقم الجوال" : "رقم الجوال (واتساب)"}
+                  </label>
                   <div className="relative">
                     <Input
                       id="mobile"
@@ -349,6 +376,23 @@ export default function Login() {
                   </div>
                   {whatsappOtpError && <p className="mt-2 text-xs font-medium text-red-600" role="alert">{whatsappOtpError}</p>}
                 </div>
+
+                {authMode === "password" && (
+                  <div>
+                    <label className={labelCls} htmlFor="login-password">كلمة المرور</label>
+                    <Input
+                      id="login-password"
+                      type="password"
+                      autoComplete="current-password"
+                      maxLength={128}
+                      className={inputCls}
+                      value={password}
+                      onChange={(event) => setPassword(event.target.value)}
+                      required
+                      data-testid="input-login-password"
+                    />
+                  </div>
+                )}
 
                 {!whatsappNeedsName && whatsappOtpSent && (
                   <div>
@@ -407,8 +451,10 @@ export default function Login() {
                     isPending ||
                     whatsappOtpBusy ||
                     !isValidSaudiMobile(formData.mobile) ||
-                    (whatsappOtpSent && !whatsappNeedsName && whatsappOtpCode.length !== 6) ||
-                    (whatsappNeedsName && formData.name.trim().length < 2)
+                    (authMode === "password"
+                      ? !password
+                      : (whatsappOtpSent && !whatsappNeedsName && whatsappOtpCode.length !== 6) ||
+                        (whatsappNeedsName && formData.name.trim().length < 2))
                   }
                   className="w-full h-11 rounded-xl text-white font-bold text-sm transition-all duration-200 hover:opacity-90 hover:shadow-lg active:scale-[0.98] disabled:opacity-50 flex items-center justify-center gap-2"
                   style={{ background: "linear-gradient(135deg, hsl(152 42% 32%) 0%, hsl(152 42% 24%) 100%)", boxShadow: "0 4px 20px hsl(152 42% 28% / 0.4)" }}
@@ -416,6 +462,8 @@ export default function Login() {
                 >
                   {isPending || whatsappOtpBusy ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : authMode === "password" ? (
+                    "دخول"
                   ) : !whatsappOtpSent ? (
                     "إرسال رمز التحقق عبر واتساب"
                   ) : whatsappNeedsName ? (
@@ -425,6 +473,21 @@ export default function Login() {
                   )}
                 </button>
               </form>
+
+              <div className="mt-5">
+                <div className="relative mb-4">
+                  <div className="absolute inset-0 flex items-center"><span className="w-full border-t border-gray-200" /></div>
+                  <div className="relative flex justify-center"><span className="bg-white px-3 text-xs text-gray-400">أو</span></div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => switchAuthMode(authMode === "whatsapp" ? "password" : "whatsapp")}
+                  className="w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm font-bold text-gray-700 transition hover:border-primary/40 hover:bg-primary/[.03] hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
+                  data-testid="button-toggle-auth-mode"
+                >
+                  {authMode === "whatsapp" ? "الدخول برقم الجوال وكلمة المرور" : "العودة للدخول برمز واتساب"}
+                </button>
+              </div>
             </motion.div>
 
             <p className="text-center text-xs text-gray-400 mt-6">

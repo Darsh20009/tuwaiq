@@ -69,6 +69,7 @@ import { DEFAULT_HOME_SECTIONS, HISTORICAL_DONATION_DEFAULT, siteAppearanceSchem
 import { LEGACY_CAMPAIGN_DEFAULTS } from "@shared/campaign-catalog";
 import { calculateDonationTotals } from "@shared/donation-totals";
 import { hashPasswordResetCode, normalizeMobileNumber, timingSafeHexEqual, toPublicUser, verifyStoredPassword } from "./core/authSecurity";
+import { authLimiter } from "./core/rateLimiter";
 import { registerWhatsAppRoutes } from "./modules/whatsapp/whatsapp.routes";
 import { enqueueWhatsAppMessage, ensureWhatsAppIndexes, isWhatsAppEnabled } from "./modules/whatsapp/whatsapp-store";
 
@@ -600,6 +601,112 @@ export async function registerRoutes(
       res.json(toPublicUser(updatedUser));
     } catch (err) {
       res.status(500).json({ message: "خطأ في تحديث الملف الشخصي" });
+    }
+  });
+
+  app.get("/api/user/password-status", async (req, res) => {
+    if (!req.isAuthenticated()) return res.sendStatus(401);
+    try {
+      const userId = String((req.user as any).id);
+      const account = await usersCollection.findOne(
+        { _id: new ObjectId(userId) },
+        { projection: { password: 1 } },
+      );
+      if (!account) return res.sendStatus(404);
+      res.json({ hasPassword: typeof account.password === "string" && account.password.length > 0 });
+    } catch {
+      res.status(500).json({ message: "تعذر التحقق من إعداد كلمة المرور" });
+    }
+  });
+
+  app.post("/api/user/password", authLimiter, async (req, res) => {
+    if (!req.isAuthenticated()) return res.sendStatus(401);
+    try {
+      const { currentPassword, newPassword, confirmPassword } = req.body || {};
+      if (typeof newPassword !== "string" || newPassword.length < 12 || newPassword.length > 128) {
+        return res.status(400).json({ message: "اختر كلمة مرور بين 12 و128 حرفاً." });
+      }
+      if (typeof confirmPassword !== "string" || newPassword !== confirmPassword) {
+        return res.status(400).json({ message: "كلمتا المرور غير متطابقتين." });
+      }
+      if (currentPassword !== undefined && typeof currentPassword !== "string") {
+        return res.status(400).json({ message: "كلمة المرور الحالية غير صالحة." });
+      }
+
+      const sessionUser = req.user as any;
+      const userId = String(sessionUser.id || sessionUser._id);
+      const userObjectId = new ObjectId(userId);
+      const account = await usersCollection.findOne(
+        { _id: userObjectId },
+        { projection: { password: 1, mustChangePassword: 1, credentialVersion: 1 } },
+      );
+      if (!account) return res.sendStatus(401);
+      if (account.mustChangePassword) {
+        return res.status(403).json({ message: "أكمل تغيير كلمة المرور الإلزامي أولاً." });
+      }
+
+      const hasPassword = typeof account.password === "string" && account.password.length > 0;
+      if (hasPassword) {
+        if (typeof currentPassword !== "string" || !currentPassword) {
+          return res.status(400).json({ message: "أدخل كلمة المرور الحالية لتغييرها." });
+        }
+        let currentPasswordIsValid = false;
+        try {
+          currentPasswordIsValid = await verifyStoredPassword(currentPassword, account.password);
+        } catch {
+          currentPasswordIsValid = false;
+        }
+        if (!currentPasswordIsValid) {
+          return res.status(403).json({ message: "كلمة المرور الحالية غير صحيحة." });
+        }
+        if (await verifyStoredPassword(newPassword, account.password)) {
+          return res.status(400).json({ message: "اختر كلمة مرور مختلفة عن الحالية." });
+        }
+      } else if (currentPassword) {
+        return res.status(400).json({ message: "لا توجد كلمة مرور حالية لهذا الحساب." });
+      }
+
+      const conditions: Record<string, unknown>[] = [
+        { _id: userObjectId },
+        { mustChangePassword: { $ne: true } },
+      ];
+      if (hasPassword) {
+        conditions.push({ password: account.password });
+      } else {
+        conditions.push({
+          $or: [{ password: { $exists: false } }, { password: null }, { password: "" }],
+        });
+      }
+      if (typeof account.credentialVersion === "number") {
+        conditions.push({ credentialVersion: account.credentialVersion });
+      } else {
+        conditions.push({
+          $or: [{ credentialVersion: { $exists: false } }, { credentialVersion: 0 }],
+        });
+      }
+
+      const updated = await usersCollection.updateOne(
+        { $and: conditions },
+        {
+          $set: { password: await hashPassword(newPassword), updatedAt: new Date() },
+          $inc: { credentialVersion: 1 },
+        },
+      );
+      if (updated.modifiedCount !== 1) {
+        return res.status(409).json({ message: "تغيرت بيانات الحساب. حدّث الصفحة وحاول مجدداً." });
+      }
+
+      const updatedUser = await storage.getUser(userId);
+      if (!updatedUser) return res.status(500).json({ message: "تعذر تحديث جلسة الحساب." });
+      req.session.regenerate((sessionError) => {
+        if (sessionError) return res.status(500).json({ message: "تم تغيير كلمة المرور. سجّل الدخول مجدداً." });
+        req.login(updatedUser, (loginError) => {
+          if (loginError) return res.status(500).json({ message: "تم تغيير كلمة المرور. سجّل الدخول مجدداً." });
+          res.json({ success: true, hasPassword: true });
+        });
+      });
+    } catch {
+      res.status(500).json({ message: "تعذر حفظ كلمة المرور. حاول مرة أخرى." });
     }
   });
 
