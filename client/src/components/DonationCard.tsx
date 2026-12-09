@@ -25,8 +25,11 @@ const DEFAULT_AMOUNTS = [15, 50, 100, 200, 500, 1000];
 
 const schema = z.object({
   donorName: z.string().min(2, "يرجى إدخال اسمك للشهادة"),
-  donorEmail: z.string().email("يرجى إدخال بريد إلكتروني صحيح").optional().or(z.literal("")),
-  donorPhone: z.string().optional().or(z.literal("")),
+  donorEmail: z.string().optional().or(z.literal("")),
+  donorPhone: z.string().trim().refine(
+    (value) => value.replace(/\D/g, "").length >= 9,
+    "يرجى إدخال رقم جوال صحيح (واتساب) لإرسال الإيصال",
+  ),
   amount: z.coerce.number()
     .min(1, "الحد الأدنى ريال واحد")
     .max(1000000, "الحد الأقصى مليون ريال"),
@@ -554,45 +557,23 @@ export function DonationCard() {
             )}
           />
 
-          {/* Email — shown for all users (logged in or guest) */}
-          <FormField
-            control={form.control}
-            name="donorEmail"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel className="text-xs font-bold" style={{ color: "hsl(215 15% 42%)" }}>
-                  البريد الإلكتروني (اختياري)
-                  {donationType !== "once" && <span style={{ color: "hsl(152 42% 28%)" }}> *</span>}
-                  {donationType !== "once" ? " (لإرسال روابط الدفع)" : " (لإرسال تأكيد التبرع)"}
-                </FormLabel>
-                <FormControl>
-                  <Input
-                    type="email"
-                    placeholder="example@email.com"
-                    className="h-11 border-2 rounded-xl focus:border-[hsl(152_42%_28%)]"
-                    {...field}
-                    data-testid="input-donor-email"
-                  />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-
-          {/* Phone — shown for all users */}
+          {/* Phone (WhatsApp) — mandatory for all donations */}
           <FormField
             control={form.control}
             name="donorPhone"
             render={({ field }) => (
               <FormItem>
                 <FormLabel className="text-xs font-bold" style={{ color: "hsl(215 15% 42%)" }}>
-                  رقم الجوال (اختياري)
+                  رقم الجوال (واتساب) <span style={{ color: "hsl(0 72% 50%)" }}>*</span>
+                  <span className="font-normal text-muted-foreground mr-1">(لإرسال الإيصال عبر واتساب)</span>
                 </FormLabel>
                 <FormControl>
                   <Input
                     type="tel"
+                    dir="ltr"
+                    required
                     placeholder="05xxxxxxxx"
-                    className="h-11 border-2 rounded-xl focus:border-[hsl(152_42%_28%)]"
+                    className="h-11 border-2 rounded-xl focus:border-[hsl(152_42%_28%)] text-left"
                     {...field}
                     data-testid="input-donor-phone"
                   />
@@ -856,37 +837,14 @@ export function DonationCard() {
                   </p>
                 </div>
 
-                {/* Email receipt */}
-                <div className="rounded-xl p-4 space-y-3" style={{ backgroundColor: btEmail ? "hsl(38 85% 97%)" : "hsl(0 80% 97%)", border: btEmail ? "1px solid hsl(38 85% 82%)" : "1px solid hsl(0 80% 85%)" }}>
-                  <p className="text-xs font-bold" style={{ color: btEmail ? "hsl(38 85% 28%)" : "hsl(0 60% 35%)" }}>
-                    {btEmail ? "أرسل الإيصال على بريدك الإلكتروني" : "⚠️ أدخل بريدك لاستلام إيصال التحويل"}
+                {/* WhatsApp confirmation notice */}
+                <div className="rounded-xl p-4 space-y-1.5" style={{ backgroundColor: "hsl(152 42% 95%)", border: "1px solid hsl(152 42% 82%)" }}>
+                  <p className="text-xs font-bold" style={{ color: "hsl(152 42% 24%)" }}>
+                    ✅ تم تسجيل رقم جوالك لإرسال التأكيد والإيصال عبر واتساب
                   </p>
-                  <div className="flex gap-2">
-                    <Input
-                      type="email"
-                      placeholder="example@email.com"
-                      value={btEmail}
-                      onChange={(e) => setBtEmail(e.target.value)}
-                      disabled={btEmailSent}
-                      className="h-10 border-2 rounded-xl text-sm flex-1 focus:border-[hsl(152_42%_28%)]"
-                      dir="ltr"
-                      data-testid="bt-email-input"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleBtSendEmail}
-                      disabled={btIsSendingEmail || btEmailSent || !btEmail}
-                      className="h-10 px-4 rounded-xl font-bold text-sm text-white transition-all disabled:opacity-50 flex items-center gap-1.5 shrink-0"
-                      style={{ backgroundColor: btEmailSent ? "hsl(152 42% 45%)" : "hsl(152 42% 28%)" }}
-                      data-testid="bt-send-email-btn"
-                    >
-                      {btIsSendingEmail ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : btEmailSent ? <CheckCircle className="w-3.5 h-3.5" /> : <Send className="w-3.5 h-3.5" />}
-                      {btEmailSent ? "أُرسل" : "إرسال"}
-                    </button>
-                  </div>
-                  {btEmailSent && (
-                    <p className="text-xs" style={{ color: "hsl(152 42% 35%)" }}>✅ تم إرسال الإيصال إلى {btEmail}</p>
-                  )}
+                  <p className="text-xs leading-relaxed" style={{ color: "hsl(215 15% 45%)" }}>
+                    سيصلك إشعار الاستلام وإيصال التبرع المؤكد فور المراجعة مباشرة على رقم الواتساب الذي أدخلته.
+                  </p>
                 </div>
 
                 {/* New donation button */}

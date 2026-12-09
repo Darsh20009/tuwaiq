@@ -14,6 +14,7 @@ import {
   whatsappSettings,
   whatsappStatus,
 } from "./whatsapp-store";
+import { DEFAULT_DAILY_REPORT_PHONE, queueDailyWhatsAppReport } from "./whatsapp-daily-report";
 
 const otpRequestCounts = new Map<string, { count: number; resetAt: number }>();
 
@@ -90,8 +91,8 @@ export function registerWhatsAppRoutes(app: Express, requireRole: (...roles: str
     }
 
     const user = await UserModel.findOne(userMobileQuery(mobile));
-    if (!user || (user.status && user.status !== "active") || user.mustChangePassword) {
-      return res.json({ message: "إذا كان الرقم مرتبطًا بحساب نشط، سيصلك رمز الدخول على واتساب." });
+    if (user && ((user.status && user.status !== "active") || user.mustChangePassword)) {
+      return res.json({ message: "إذا كان الرقم مؤهلاً للدخول، سيصلك رمز التحقق على واتساب." });
     }
 
     const recentCount = await whatsappOtpChallenges.countDocuments({
@@ -99,7 +100,7 @@ export function registerWhatsAppRoutes(app: Express, requireRole: (...roles: str
       createdAt: { $gt: new Date(Date.now() - 15 * 60_000) },
     });
     if (recentCount >= 3) {
-      return res.json({ message: "إذا كان الرقم مرتبطًا بحساب نشط، سيصلك رمز الدخول على واتساب." });
+      return res.status(429).json({ message: "تجاوزت عدد طلبات الرمز. حاول بعد 15 دقيقة." });
     }
 
     await whatsappOtpChallenges.updateMany(
@@ -110,7 +111,8 @@ export function registerWhatsAppRoutes(app: Express, requireRole: (...roles: str
     const now = new Date();
     const challenge = await whatsappOtpChallenges.insertOne({
       mobile,
-      userId: user._id,
+      userId: user?._id || null,
+      isNewUser: !user,
       codeHash: hashPasswordResetCode(mobile, code, process.env.SESSION_SECRET),
       attempts: 0,
       createdAt: now,
@@ -119,11 +121,11 @@ export function registerWhatsAppRoutes(app: Express, requireRole: (...roles: str
 
     try {
       await enqueueWhatsAppMessage({
-        phone: user.mobile || user.phone || mobile,
+        phone: user?.mobile || user?.phone || `966${mobile}`,
         text: `رمز دخولك إلى جمعية طويق: ${code}\nصالح لمدة 5 دقائق. لا تشاركه مع أي شخص.`,
         kind: "otp",
         dedupeKey: `otp:${challenge.insertedId.toString()}`,
-        metadata: { userId: user._id.toString() },
+        metadata: user?._id ? { userId: user._id.toString() } : { newRegistration: true },
       });
     } catch (error) {
       await whatsappOtpChallenges.updateOne(
@@ -133,12 +135,13 @@ export function registerWhatsAppRoutes(app: Express, requireRole: (...roles: str
       throw error;
     }
 
-    res.json({ message: "إذا كان الرقم مرتبطًا بحساب نشط، سيصلك رمز الدخول على واتساب." });
+    res.json({ message: "تم إرسال رمز التحقق إلى واتساب الخاص بك." });
   });
 
   app.post("/api/auth/verify-whatsapp-otp", async (req: Request, res) => {
     const mobile = normalizeSaudiLoginMobile(req.body?.mobile);
     const code = typeof req.body?.code === "string" ? req.body.code.trim() : "";
+    const requestedName = typeof req.body?.name === "string" ? req.body.name.trim() : "";
     if (!mobile || !/^\d{6}$/.test(code)) {
       return res.status(400).json({ message: "رقم الجوال أو الرمز غير صحيح." });
     }
@@ -160,24 +163,56 @@ export function registerWhatsAppRoutes(app: Express, requireRole: (...roles: str
       return res.status(400).json({ message: "رقم الجوال أو الرمز غير صحيح، أو انتهت صلاحيته." });
     }
 
-    const consumed = await whatsappOtpChallenges.updateOne(
-      { _id: challenge._id, attempts: challenge.attempts, consumedAt: { $exists: false }, expiresAt: { $gt: now } },
-      { $set: { consumedAt: now } },
-    );
-    if (consumed.modifiedCount !== 1) {
-      return res.status(409).json({ message: "انتهت صلاحية الرمز أو استُخدم من قبل." });
-    }
+    let user = await UserModel.findOne(userMobileQuery(mobile));
 
-    const user = await UserModel.findOne({ _id: challenge.userId, ...userMobileQuery(mobile) });
-    if (!user || (user.status && user.status !== "active") || user.mustChangePassword) {
-      return res.status(401).json({ message: "تعذر إتمام تسجيل الدخول." });
+    if (!user) {
+      if (requestedName.length < 2) {
+        // Keep the verified challenge alive for 10 minutes so the user can enter their name
+        await whatsappOtpChallenges.updateOne(
+          { _id: challenge._id, consumedAt: { $exists: false } },
+          { $set: { expiresAt: new Date(now.getTime() + 10 * 60_000), verifiedAt: now } },
+        );
+        return res.json({
+          needsName: true,
+          message: "تم التحقق من رقمك! أدخل اسمك الكريم لإكمال إنشاء حسابك.",
+        });
+      }
+
+      const consumed = await whatsappOtpChallenges.updateOne(
+        { _id: challenge._id, attempts: challenge.attempts, consumedAt: { $exists: false }, expiresAt: { $gt: now } },
+        { $set: { consumedAt: now } },
+      );
+      if (consumed.modifiedCount !== 1) {
+        return res.status(409).json({ message: "انتهت صلاحية الرمز أو استُخدم من قبل." });
+      }
+
+      user = await UserModel.create({
+        name: requestedName.slice(0, 120),
+        mobile,
+        phone: mobile,
+        role: "donor",
+        status: "active",
+        isPublicDonor: true,
+        verifiedFlag: true,
+      });
+    } else {
+      const consumed = await whatsappOtpChallenges.updateOne(
+        { _id: challenge._id, attempts: challenge.attempts, consumedAt: { $exists: false }, expiresAt: { $gt: now } },
+        { $set: { consumedAt: now } },
+      );
+      if (consumed.modifiedCount !== 1) {
+        return res.status(409).json({ message: "انتهت صلاحية الرمز أو استُخدم من قبل." });
+      }
+      if ((user.status && user.status !== "active") || user.mustChangePassword) {
+        return res.status(401).json({ message: "تعذر إتمام تسجيل الدخول." });
+      }
     }
 
     req.session.regenerate((sessionError) => {
       if (sessionError) return res.status(500).json({ message: "تعذر إنشاء جلسة الدخول." });
-      req.login(user, (loginError) => {
+      req.login(user!, (loginError) => {
         if (loginError) return res.status(500).json({ message: "تعذر إتمام تسجيل الدخول." });
-        res.json(toPublicUser(user));
+        res.json(toPublicUser(user!));
       });
     });
   });
@@ -200,6 +235,8 @@ export function registerWhatsAppRoutes(app: Express, requireRole: (...roles: str
       workerHeartbeatAt: status?.workerHeartbeatAt || null,
       assistantEnabled: settings?.assistantEnabled === true,
       aiConfigured: status?.aiConfigured === true,
+      dailyReportPhone: settings?.dailyReportPhone || DEFAULT_DAILY_REPORT_PHONE,
+      lastDailyReportDate: settings?.lastDailyReportDate || null,
       queue: { waiting: queued, failed, needsReview: review },
     });
   });
@@ -256,13 +293,14 @@ export function registerWhatsAppRoutes(app: Express, requireRole: (...roles: str
       {
         $set: {
           phone,
-          automationPausedUntil: new Date(now.getTime() + 30 * 60_000),
+          aiEnabled: false,
+          automationPausedUntil: null,
           aiReplyDueAt: null,
           staffAssigned: staffId,
           handoffRequested: false,
           lastMessageAt: now,
         },
-        $setOnInsert: { createdAt: now, aiEnabled: true },
+        $setOnInsert: { createdAt: now },
       },
       { upsert: true },
     );
@@ -277,6 +315,7 @@ export function registerWhatsAppRoutes(app: Express, requireRole: (...roles: str
     if (!phone || typeof req.body?.enabled !== "boolean") {
       return res.status(400).json({ message: "بيانات إعداد المجيب غير صالحة." });
     }
+    const staffId = String((req.user as any)?.id || (req.user as any)?._id || "staff");
     const now = new Date();
     await whatsappConversations.updateOne(
       { phone },
@@ -284,9 +323,12 @@ export function registerWhatsAppRoutes(app: Express, requireRole: (...roles: str
         $set: {
           phone,
           aiEnabled: req.body.enabled,
+          automationPausedUntil: null,
           aiReplyDueAt: null,
           updatedAt: now,
-          ...(req.body.enabled ? { handoffRequested: false } : {}),
+          ...(req.body.enabled
+            ? { handoffRequested: false, staffAssigned: null }
+            : { staffAssigned: staffId }),
         },
         $setOnInsert: { createdAt: now },
       },
@@ -310,6 +352,14 @@ export function registerWhatsAppRoutes(app: Express, requireRole: (...roles: str
       { upsert: true },
     );
     res.json({ requested: true, resetAuth });
+  });
+
+  app.post("/api/admin/whatsapp/daily-report/send", productionEnabled, adminOnly, async (_req, res) => {
+    if (!(await workerIsReady())) {
+      return res.status(503).json({ message: "عامل واتساب غير متصل حاليًا." });
+    }
+    const result = await queueDailyWhatsAppReport({ manual: true });
+    res.json({ queued: true, dateKey: result.dateKey, chunks: result.chunks });
   });
 
   app.patch("/api/admin/whatsapp/assistant", productionEnabled, adminOnly, async (req, res) => {

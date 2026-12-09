@@ -240,7 +240,8 @@ export default function ServiceDetail() {
   const [payMethod, setPayMethod] = useState<"card" | "apple" | "bank">("card");
   const [donorName, setDonorName] = useState("");
   const [donorPhone, setDonorPhone] = useState("");
-  const [donorEmail, setDonorEmail] = useState("");
+  const [phoneError, setPhoneError] = useState("");
+  const [donorEmail] = useState("");
   const [nameError, setNameError] = useState("");
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [receiptPreview, setReceiptPreview] = useState<string | null>(null);
@@ -367,6 +368,11 @@ export default function ServiceDetail() {
       return;
     }
     setNameError("");
+    if (donorPhone.replace(/\D/g, "").length < 9) {
+      setPhoneError("يرجى إدخال رقم جوال صحيح (واتساب) لإرسال الإيصال");
+      return;
+    }
+    setPhoneError("");
     setPayStep("method");
   };
 
@@ -481,7 +487,7 @@ export default function ServiceDetail() {
     setCustomAmount("");
     setDonorName("");
     setDonorPhone("");
-    setDonorEmail("");
+    setPhoneError("");
     setNameError("");
     setReceiptFile(null);
     setReceiptPreview(null);
@@ -994,30 +1000,21 @@ export default function ServiceDetail() {
                               {nameError && <p className="text-red-500 text-xs mt-1">{nameError}</p>}
                             </div>
                             <div>
-                              <Label className="text-sm mb-1.5 block">رقم الجوال <span className="text-muted-foreground text-xs">(اختياري — للتذكير)</span></Label>
-                              <Input
-                                placeholder="05xxxxxxxx"
-                                value={donorPhone}
-                                onChange={(e) => setDonorPhone(e.target.value)}
-                                dir="ltr"
-                                data-testid="input-donor-phone"
-                              />
-                            </div>
-                            <div>
                               <Label className="text-sm mb-1.5 block">
-                                البريد الإلكتروني{" "}
-                                <span className="text-xs font-semibold" style={{ color: "hsl(28 44% 50%)" }}>
-                                  (موصى به — لإرسال الإيصال)
-                                </span>
+                                رقم الجوال (واتساب) <span className="text-red-500">*</span>
+                                <span className="text-muted-foreground text-xs mr-1">(لإرسال الإيصال عبر واتساب)</span>
                               </Label>
                               <Input
-                                type="email"
-                                placeholder="example@email.com"
-                                value={donorEmail}
-                                onChange={(e) => setDonorEmail(e.target.value)}
+                                type="tel"
+                                placeholder="05xxxxxxxx"
+                                value={donorPhone}
+                                onChange={(e) => { setDonorPhone(e.target.value); setPhoneError(""); }}
+                                className={phoneError ? "border-red-400" : ""}
                                 dir="ltr"
-                                data-testid="input-donor-email"
+                                required
+                                data-testid="input-donor-phone"
                               />
+                              {phoneError && <p className="text-red-500 text-xs mt-1">{phoneError}</p>}
                             </div>
                           </div>
 
@@ -1231,33 +1228,14 @@ export default function ServiceDetail() {
                             <p className="text-xs text-amber-600 dark:text-amber-500">القطاع: {service.title}</p>
                           </div>
 
-                          {!pdfSent ? (
-                            <div className="space-y-2 text-right">
-                              <Label className="text-sm font-semibold block">استلم إيصال الاستلام بريدياً</Label>
-                              <Input
-                                type="email"
-                                placeholder="بريدك الإلكتروني"
-                                value={pdfEmail}
-                                onChange={(e) => setPdfEmail(e.target.value)}
-                                dir="ltr"
-                                data-testid="input-pdf-email"
-                              />
-                              <Button
-                                onClick={handleSendReceipt}
-                                disabled={isSubmitting || !pdfEmail}
-                                className="w-full h-11 font-bold bg-emerald-600 hover:bg-emerald-700"
-                                data-testid="button-send-receipt"
-                              >
-                                {isSubmitting ? <><Loader2 className="w-4 h-4 animate-spin ml-2" /> جاري الإرسال...</> : <><Send className="w-4 h-4 ml-2" />إرسال الإيصال</>}
-                              </Button>
-                            </div>
-                          ) : (
-                            <div className="bg-green-50 dark:bg-green-950/30 rounded-xl p-3 border border-green-200 dark:border-green-800">
-                              <p className="text-sm text-green-700 dark:text-green-400 font-semibold flex items-center gap-2 justify-center">
-                                <CheckCircle className="w-4 h-4" /> تم إرسال الإيصال إلى {pdfEmail}
-                              </p>
-                            </div>
-                          )}
+                          <div className="bg-emerald-50 rounded-xl p-3 border border-emerald-200 text-right">
+                            <p className="text-xs text-emerald-800 font-bold">
+                              ✅ تم إرسال إشعار الاستلام على واتساب ({donorPhone})
+                            </p>
+                            <p className="text-xs text-emerald-700 mt-1">
+                              سيصلك إيصال التبرع المؤكد عبر واتساب فور مراجعة التحويل.
+                            </p>
+                          </div>
 
                           <button
                             onClick={handleResetPayment}

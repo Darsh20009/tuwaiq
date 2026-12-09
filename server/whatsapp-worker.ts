@@ -13,7 +13,8 @@ import {
   whatsappSettings,
   whatsappStatus,
 } from "./modules/whatsapp/whatsapp-store";
-import { generateWhatsAppSupportReply } from "./modules/whatsapp/whatsapp-ai";
+import { generateWhatsAppSupportReply, pickNextPersonaName } from "./modules/whatsapp/whatsapp-ai";
+import { getRiyadhDateParts, queueDailyWhatsAppReport } from "./modules/whatsapp/whatsapp-daily-report";
 
 const workerId = randomUUID();
 const authDir = path.resolve(process.env.WHATSAPP_AUTH_DIR || ".data/whatsapp-auth");
@@ -115,39 +116,31 @@ async function storeIncoming(message: any) {
 
   console.log(`[WhatsApp Worker] Stored inbound message (replyJid type: ${replyJid.endsWith("@lid") ? "lid" : "pn"})`);
 
-  const lowerText = text.toLowerCase().trim();
-  const humanRequested = /^(موظف|موظفة|دعم بشري|كلم موظف|كلمني موظف|human|agent)$/i.test(lowerText);
+  const existingConversation = await whatsappConversations.findOne({ phone });
+  const lastActivityMs = existingConversation?.lastIncomingAt
+    ? new Date(existingConversation.lastIncomingAt).getTime()
+    : 0;
+  const shouldRotateName = !existingConversation?.agentName || Date.now() - lastActivityMs > 12 * 60 * 60_000;
+  const agentName = shouldRotateName
+    ? pickNextPersonaName(existingConversation?.agentName)
+    : String(existingConversation.agentName);
+
   await whatsappConversations.updateOne(
     { phone },
     {
       $set: {
         phone,
         replyJid,
+        agentName,
         lastMessageAt: createdAt,
         lastIncomingAt: createdAt,
         lastMessagePreview: text.slice(0, 160),
-        ...(humanRequested ? { aiEnabled: false, automationPausedUntil: null, handoffRequested: true } : {}),
       },
       $inc: { unreadCount: 1 },
       $setOnInsert: { createdAt, aiEnabled: true },
     },
     { upsert: true },
   );
-
-  if (humanRequested) {
-    await whatsappMessages.updateOne(
-      { providerMessageId },
-      { $set: { handoffRequested: true } },
-    );
-    await enqueueWhatsAppMessage({
-      phone,
-      text: "وصل طلبك، وسيقوم أحد فريق خدمة العملاء بالرد عليك.",
-      kind: "support",
-      dedupeKey: `handoff:${providerMessageId}`,
-      metadata: { replyJid },
-    });
-    return;
-  }
 
   const settings = await whatsappSettings.findOne({ _id: "main" });
   const conversation = await whatsappConversations.findOne({ phone });
@@ -157,7 +150,7 @@ async function storeIncoming(message: any) {
   if (settings?.assistantEnabled && conversation?.aiEnabled !== false && pauseUntil <= Date.now()) {
     await whatsappConversations.updateOne(
       { phone, lastIncomingAt: createdAt },
-      { $set: { aiReplyDueAt: new Date(Date.now() + 3_000) } },
+      { $set: { aiReplyDueAt: new Date(Date.now() + 400) } },
     );
   }
 }
@@ -185,7 +178,8 @@ async function processDueAssistantReply() {
     if (!conversation?.phone || !conversation.lastIncomingAt) return;
 
     const lastIncomingAt = new Date(conversation.lastIncomingAt);
-    const result = await generateWhatsAppSupportReply(conversation.phone);
+    const agentName = String(conversation.agentName || pickNextPersonaName());
+    const result = await generateWhatsAppSupportReply(conversation.phone, agentName);
     const stillEligible = await whatsappConversations.findOne({
       _id: conversation._id,
       lastIncomingAt,
@@ -206,7 +200,8 @@ async function processDueAssistantReply() {
       dedupeKey: `ai:${conversation.phone}:${lastIncomingAt.getTime()}`,
       metadata: {
         aiGenerated: true,
-        handoff: result.handoff,
+        agentName,
+        category: result.category,
         ...(conversation.replyJid ? { replyJid: conversation.replyJid } : {}),
       },
     });
@@ -214,9 +209,11 @@ async function processDueAssistantReply() {
       { _id: conversation._id, lastIncomingAt },
       {
         $set: {
+          agentName,
           aiReplyDueAt: null,
           aiLastRepliedAt: new Date(),
-          ...(result.handoff ? { aiEnabled: false, handoffRequested: true } : {}),
+          lastCategory: result.category,
+          lastTopicSummary: result.summary,
         },
       },
     );
@@ -467,6 +464,26 @@ async function checkReconnectRequest() {
   }
 }
 
+let checkingDailyReport = false;
+
+async function checkDailyReportSchedule() {
+  if (checkingDailyReport || !connected || stopping) return;
+  checkingDailyReport = true;
+  try {
+    const { dateKey, hour, minute } = getRiyadhDateParts();
+    // Trigger once per day at 23:55 - 23:59 Riyadh time
+    if (hour !== 23 || minute < 55) return;
+    const settings = await whatsappSettings.findOne({ _id: "main" });
+    if (settings?.lastDailyReportDate === dateKey) return;
+    const result = await queueDailyWhatsAppReport();
+    console.log(`[WhatsApp Worker] Queued daily report for ${result.dateKey} (${result.chunks} chunk(s))`);
+  } catch (error: any) {
+    console.error("[WhatsApp Worker] Daily report scheduling failed:", error?.message || "unknown error");
+  } finally {
+    checkingDailyReport = false;
+  }
+}
+
 async function main() {
   if (!isWhatsAppEnabled()) {
     throw new Error("Set NODE_ENV=production and WHATSAPP_SEND_ENABLED=true (or WHATSAPP_DEV_LIVE_TEST=true) before starting the WhatsApp worker");
@@ -526,15 +543,19 @@ async function main() {
     void sendNextQueuedMessage().catch((error) => {
       console.error("[WhatsApp Worker] Queue processing failed:", error?.message || "unknown error");
     });
-  }, 500);
+  }, 250);
 
   setInterval(() => {
     void processDueAssistantReply();
-  }, 1_000);
+  }, 300);
 
   setInterval(() => {
     void checkReconnectRequest();
   }, 2_000);
+
+  setInterval(() => {
+    void checkDailyReportSchedule();
+  }, 60_000);
 
   console.log("[WhatsApp Worker] Ready; one outbound message will be sent at least every two seconds.");
 }

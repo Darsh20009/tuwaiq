@@ -16,8 +16,14 @@ import { getPublicBaseUrl } from "../../core/publicUrl";
 export async function createDonation(req: Request, res: Response): Promise<void> {
   try {
     const currentUser = (req as any).currentUser;
-    const userId = currentUser?.userId;
+    const sessionUser = (req as any).user;
+    const userId = currentUser?.userId || sessionUser?.id || sessionUser?._id?.toString?.();
     const { gateway, amount, donorName, donorEmail, donorPhone, type, campaignId, serviceId } = req.body;
+    const effectivePhone = String(donorPhone || sessionUser?.mobile || sessionUser?.phone || "").trim();
+    if (effectivePhone.replace(/\D/g, "").length < 9) {
+      res.status(400).json({ message: "رقم الجوال (واتساب) مطلوب لإتمام التبرع وإرسال الإيصال." });
+      return;
+    }
 
     // If a payment gateway is specified, delegate to the payments service
     if (gateway === "rajhi") {
@@ -26,7 +32,7 @@ export async function createDonation(req: Request, res: Response): Promise<void>
         amount: Number(amount),
         donorName: donorName || "فاعل خير",
         donorEmail: donorEmail || "",
-        donorPhone: donorPhone || "",
+        donorPhone: effectivePhone,
         donationType: type || "general",
         serviceId,
         userId,
@@ -48,7 +54,7 @@ export async function createDonation(req: Request, res: Response): Promise<void>
         amount: Number(amount),
         donorName: donorName || "فاعل خير",
         donorEmail: donorEmail || "",
-        donorPhone: donorPhone || "",
+        donorPhone: effectivePhone,
         donationType: type || "general",
         serviceId,
         bankTransferPhoto: req.body.bankTransferPhoto,
@@ -62,6 +68,7 @@ export async function createDonation(req: Request, res: Response): Promise<void>
     // Default: just create donation record (no payment gateway)
     const donation = await donationsService.createDonation({
       ...req.body,
+      donorPhone: effectivePhone,
       userId,
     });
 

@@ -15,6 +15,8 @@ type WhatsAppStatus = {
   workerHeartbeatAt?: string | null;
   assistantEnabled: boolean;
   aiConfigured: boolean;
+  dailyReportPhone?: string;
+  lastDailyReportDate?: string | null;
   queue: { waiting: number; failed: number; needsReview: number };
 };
 
@@ -136,13 +138,31 @@ export default function AdminWhatsApp() {
     } as any);
   };
 
-  const toggleConversationAssistant = () => {
+  const isStaffTakeover = Boolean(
+    selectedConversation &&
+      (selectedConversation.aiEnabled === false ||
+        (selectedConversation.automationPausedUntil &&
+          new Date(selectedConversation.automationPausedUntil) > new Date())),
+  );
+
+  const setConversationAiEnabled = (enabled: boolean) => {
     if (!selectedConversation) return;
-    mutation.mutate({
-      url: `/api/admin/whatsapp/conversations/${selectedId}/automation`,
-      method: "PATCH",
-      body: { enabled: selectedConversation.aiEnabled === false },
-    });
+    mutation.mutate(
+      {
+        url: `/api/admin/whatsapp/conversations/${selectedId}/automation`,
+        method: "PATCH",
+        body: { enabled },
+      },
+      {
+        onSuccess: () => {
+          toast({
+            title: enabled
+              ? "تم إرجاع المحادثة للذكاء الاصطناعي"
+              : "تم استلام المحادثة — يمكنك الرد الآن",
+          });
+        },
+      } as any,
+    );
   };
 
   const requestReconnect = (resetAuth = false) => {
@@ -235,8 +255,30 @@ export default function AdminWhatsApp() {
             </div>
             <p className="mt-2 text-xs leading-5 text-muted-foreground">
               {status?.aiConfigured
-                ? "يعتمد على الأسئلة الشائعة والخدمات المنشورة فقط. يحوّل استفسارات التبرعات والحسابات إلى الموظف."
+                ? "يرد باللهجة السعودية بأسماء فريق الدعم (نورة، عثمان، فهد، ماجد، عبدالله) ويصدر روابط تبرع مباشرة دون تحويل المحادثة."
                 : "المجيب الذكي غير مهيّأ على خدمة الإنتاج حاليًا."}
+            </p>
+          </section>
+
+          <section className="rounded-xl border bg-white p-4 shadow-sm">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-bold text-sm">التقرير اليومي</h2>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={status?.connection !== "connected" || mutation.isPending}
+                onClick={() =>
+                  mutation.mutate(
+                    { url: "/api/admin/whatsapp/daily-report/send", method: "POST", body: {} },
+                    { onSuccess: () => toast({ title: "أُضيف التقرير اليومي إلى طابور الإرسال" }) } as any,
+                  )
+                }
+              >
+                إرسال الآن
+              </Button>
+            </div>
+            <p className="mt-2 text-xs leading-5 text-muted-foreground">
+              يُرسل تلقائيًا نهاية كل يوم (11:55 م بتوقيت الرياض) إلى الرقم {status?.dailyReportPhone || "0505793012"} مع تصنيف المحادثات وإجمالي التبرعات.
             </p>
           </section>
         </aside>
@@ -271,14 +313,50 @@ export default function AdminWhatsApp() {
               <>
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b p-4">
                   <div>
-                    <h3 className="font-bold">{selectedConversation.phone}</h3>
-                    {selectedConversation.automationPausedUntil && new Date(selectedConversation.automationPausedUntil) > new Date() && (
-                      <p className="mt-1 text-xs text-amber-700">المجيب متوقف مؤقتًا بعد رد الموظف.</p>
-                    )}
+                    <div className="flex items-center gap-2">
+                      <h3 className="font-bold">{selectedConversation.phone}</h3>
+                      {isStaffTakeover ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
+                          <UserRound className="h-3 w-3" />
+                          بإشراف الموظف
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
+                          <Bot className="h-3 w-3" />
+                          الذكاء الاصطناعي يرد
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {isStaffTakeover
+                        ? "أنت المستلم لهذه المحادثة الآن، والذكاء الاصطناعي متوقف حتى ترجعها له."
+                        : "المحادثة في وضع المشاهدة فقط والذكاء الاصطناعي يتواصل مع العميل."}
+                    </p>
                   </div>
-                  <Button variant="outline" size="sm" onClick={toggleConversationAssistant} disabled={mutation.isPending}>
-                    {selectedConversation.aiEnabled === false ? "تشغيل المجيب لهذه المحادثة" : "إيقاف المجيب لهذه المحادثة"}
-                  </Button>
+                  {isStaffTakeover ? (
+                    <Button
+                      size="sm"
+                      className="gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700"
+                      onClick={() => setConversationAiEnabled(true)}
+                      disabled={mutation.isPending}
+                      data-testid="button-return-to-ai"
+                    >
+                      <Bot className="h-4 w-4" />
+                      إرجاع للذكاء الاصطناعي
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="gap-1.5 border-amber-300 text-amber-900 hover:bg-amber-50"
+                      onClick={() => setConversationAiEnabled(false)}
+                      disabled={mutation.isPending}
+                      data-testid="button-takeover-chat"
+                    >
+                      <UserRound className="h-4 w-4" />
+                      استلام المحادثة
+                    </Button>
+                  )}
                 </div>
                 <div className="flex-1 space-y-3 overflow-y-auto bg-slate-50/60 p-4">
                   {messages.map((message) => (
@@ -293,14 +371,45 @@ export default function AdminWhatsApp() {
                   {!messages.length && <p className="text-center text-sm text-muted-foreground">لا توجد رسائل محفوظة لهذه المحادثة.</p>}
                 </div>
                 <div className="border-t p-3">
-                  <Textarea value={reply} onChange={(event) => setReply(event.target.value)} maxLength={4000} rows={3} placeholder="اكتب رد الموظف..." />
-                  <div className="mt-2 flex items-center justify-between gap-3">
-                    <span className="text-xs text-muted-foreground">الرد اليدوي يوقف المجيب 30 دقيقة.</span>
-                    <Button onClick={sendReply} disabled={!reply.trim() || mutation.isPending} className="gap-2">
-                      {mutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-                      إرسال
-                    </Button>
-                  </div>
+                  {isStaffTakeover ? (
+                    <>
+                      <Textarea value={reply} onChange={(event) => setReply(event.target.value)} maxLength={4000} rows={3} placeholder="اكتب ردك للعميل..." />
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="gap-1.5 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800"
+                          onClick={() => setConversationAiEnabled(true)}
+                          disabled={mutation.isPending}
+                        >
+                          <Bot className="h-4 w-4" />
+                          إرجاع للذكاء الاصطناعي
+                        </Button>
+                        <Button onClick={sendReply} disabled={!reply.trim() || mutation.isPending} className="gap-2">
+                          {mutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                          إرسال
+                        </Button>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-50 p-3">
+                      <p className="text-xs text-muted-foreground">
+                        أنت تشاهد المحادثة فقط ولم تستلمها. اضغط «استلام المحادثة» لإيقاف الذكاء الاصطناعي والرد بنفسك.
+                      </p>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="gap-1.5 border-amber-300 text-amber-900 hover:bg-amber-50"
+                        onClick={() => setConversationAiEnabled(false)}
+                        disabled={mutation.isPending}
+                      >
+                        <UserRound className="h-4 w-4" />
+                        استلام المحادثة
+                      </Button>
+                    </div>
+                  )}
                 </div>
               </>
             ) : (

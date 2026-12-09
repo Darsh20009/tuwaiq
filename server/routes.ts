@@ -70,7 +70,7 @@ import { LEGACY_CAMPAIGN_DEFAULTS } from "@shared/campaign-catalog";
 import { calculateDonationTotals } from "@shared/donation-totals";
 import { hashPasswordResetCode, normalizeMobileNumber, timingSafeHexEqual, toPublicUser, verifyStoredPassword } from "./core/authSecurity";
 import { registerWhatsAppRoutes } from "./modules/whatsapp/whatsapp.routes";
-import { ensureWhatsAppIndexes, isWhatsAppEnabled } from "./modules/whatsapp/whatsapp-store";
+import { enqueueWhatsAppMessage, ensureWhatsAppIndexes, isWhatsAppEnabled } from "./modules/whatsapp/whatsapp-store";
 
 // Simple in-memory rate limiter for sensitive endpoints
 const resetRateLimits = new Map<string, { count: number; resetAt: number }>();
@@ -1105,6 +1105,10 @@ export async function registerRoutes(
   app.post("/api/bank-transfers", upload.single("file"), async (req, res) => {
     try {
       const { amount, type, serviceId, bankName, transferDate, donorName, donorPhone, donorEmail } = req.body;
+      const effectivePhone = String(donorPhone || (req.user as any)?.mobile || (req.user as any)?.phone || "").trim();
+      if (effectivePhone.replace(/\D/g, "").length < 9) {
+        return res.status(400).json({ message: "رقم الجوال (واتساب) مطلوب لإرسال إشعارات التحويل والإيصال." });
+      }
       const linkedService = await validateDonationTarget({
         amount: Number(amount),
         type: String(type || "general"),
@@ -1122,7 +1126,7 @@ export async function registerRoutes(
         transferDate,
         receiptImage,
         donorName,
-        donorPhone,
+        donorPhone: effectivePhone,
         donorEmail: donorEmail || null,
         userId: req.isAuthenticated() ? new ObjectId((req.user as any).id) : null,
         status: "pending",
@@ -1137,9 +1141,29 @@ export async function registerRoutes(
         `${senderName} أرسل إيصال تحويل بمبلغ ${transferAmount} عبر ${bankName || "بنك غير محدد"} — يحتاج مراجعة`,
         { type: "warning", link: "/admin/transfers", icon: "📄" }
       ).catch(() => {});
+
+      if (isWhatsAppEnabled() && effectivePhone) {
+        enqueueWhatsAppMessage({
+          phone: effectivePhone,
+          text: [
+            `يا هلا ${donorName || "بك"}، تم استلام إيصال التحويل البنكي لجمعية طويق للخدمات الإنسانية بنجاح.`,
+            `المبلغ: ${amount} ريال`,
+            `الوجهة: ${linkedService?.title || "تبرع عام"}`,
+            `سيتم مراجعة التحويل وإرسال إيصال التبرع المؤكد عبر واتساب قريبًا. جزاك الله خيرًا.`,
+          ].join("\n"),
+          kind: "receipt",
+          dedupeKey: `bank-transfer-received:${transfer.insertedId.toString()}`,
+          metadata: { transferId: transfer.insertedId.toString() },
+        }).catch((e) => console.error("[WhatsApp] Bank transfer ack failed:", (e as Error).message));
+      }
       
       res.status(201).json({ id: transfer.insertedId, message: "تم استلام إيصال التحويل بنجاح" });
-    } catch (err) {
+    } catch (err: any) {
+      const statusCode = Number(err?.statusCode || err?.status) || 500;
+      if (statusCode >= 400 && statusCode < 500) {
+        return res.status(statusCode).json({ message: err?.message || "بيانات التحويل غير صالحة" });
+      }
+      console.error("[bank-transfers] submit failed:", err);
       res.status(500).json({ message: "خطأ في حفظ إيصال التحويل" });
     }
   });
@@ -1227,6 +1251,23 @@ export async function registerRoutes(
 
           // updateDonationStatus handles user totals and points if confirmed
           await storage.updateDonationStatus(geideaRef, "confirmed");
+
+          if (isWhatsAppEnabled() && transfer.donorPhone) {
+            enqueueWhatsAppMessage({
+              phone: transfer.donorPhone,
+              text: [
+                `تقبّل الله طاعتك ${transfer.donorName || ""} 🌿`,
+                `تم اعتماد تحويلك البنكي بنجاح لدى جمعية طويق للخدمات الإنسانية.`,
+                `المبلغ: ${transfer.amount} ريال`,
+                `الخدمة: ${transfer.serviceTitleSnapshot || transfer.type || "تبرع عام"}`,
+                `رقم المرجع: ${geideaRef}`,
+                `شكرًا لعطائك وجزاك الله خيرًا.`,
+              ].join("\n"),
+              kind: "receipt",
+              dedupeKey: `bank-transfer-approved:${transferId}`,
+              metadata: { transferId, donationId: donation.id },
+            }).catch((e) => console.error("[WhatsApp] Approved transfer receipt failed:", (e as Error).message));
+          }
 
           // Send confirmation email with invoice and certificate via SMTP2GO
           if (transfer.donorEmail || (transfer.userId && (await storage.getUser(transfer.userId))?.email)) {

@@ -40,7 +40,7 @@ export default function BankTransfer() {
 
   const searchParams = new URLSearchParams(window.location.search);
   const initialAmount = searchParams.get("amount") || "";
-  const initialType = searchParams.get("type") || "";
+  const initialType = searchParams.get("type") || "general";
   const donorNameParam = searchParams.get("donorName");
   const initialDonorName = donorNameParam ? decodeURIComponent(donorNameParam) : user?.name || "";
   const initialBankName = searchParams.get("bankName") ? decodeURIComponent(searchParams.get("bankName")!) : (user as any)?.bankName || "";
@@ -74,15 +74,20 @@ export default function BankTransfer() {
   const { data: bankAccounts } = useQuery<any[]>({
     queryKey: ['/api/bank-accounts'],
   });
+
+  const { data: publishedServices = [] } = useQuery<Array<{ id: string; slug: string; title: string }>>({
+    queryKey: ['/api/services'],
+  });
   
   const submitMutation = useMutation({
     mutationFn: async (data: { formData: typeof formData, file: File }) => {
+      const selectedService = publishedServices.find((s) => s.slug === data.formData.type);
       const submitFormData = new FormData();
-      submitFormData.append('donorName', data.formData.donorName);
+      submitFormData.append('donorName', data.formData.donorName || 'فاعل خير');
       submitFormData.append('donorPhone', data.formData.donorPhone);
-      submitFormData.append('donorEmail', data.formData.donorEmail || '');
       submitFormData.append('amount', data.formData.amount);
-      submitFormData.append('type', data.formData.type);
+      submitFormData.append('type', selectedService?.slug || 'general');
+      if (selectedService?.id) submitFormData.append('serviceId', selectedService.id);
       submitFormData.append('bankName', data.formData.bankName);
       submitFormData.append('transferDate', data.formData.transferDate);
       submitFormData.append('notes', data.formData.notes);
@@ -90,19 +95,21 @@ export default function BankTransfer() {
       
       const res = await fetch('/api/bank-transfers', {
         method: 'POST',
-        body: submitFormData
+        body: submitFormData,
+        credentials: 'include',
       });
-      if (!res.ok) throw new Error('Failed to submit');
-      return res.json();
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(payload.message || 'حدث خطأ أثناء إرسال الإيصال');
+      return payload;
     },
     onSuccess: () => {
       setReceiptFile(null);
       setReceiptPreview("");
     },
-    onError: () => {
+    onError: (err: any) => {
       toast({
-        title: "خطأ",
-        description: "حدث خطأ أثناء إرسال الإيصال",
+        title: "تعذر إرسال الإيصال",
+        description: err?.message || "حدث خطأ أثناء إرسال الإيصال",
         variant: "destructive"
       });
     }
@@ -128,6 +135,15 @@ export default function BankTransfer() {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     
+    if (formData.donorPhone.replace(/\D/g, "").length < 9) {
+      toast({
+        title: "رقم الجوال مطلوب",
+        description: "يرجى إدخال رقم جوال صحيح (واتساب) لإرسال تأكيد التحويل والإيصال",
+        variant: "destructive"
+      });
+      return;
+    }
+
     if (!formData.amount || !formData.type) {
       toast({
         title: "بيانات ناقصة",
@@ -146,9 +162,12 @@ export default function BankTransfer() {
       return;
     }
     
+    const selectedServiceTitle =
+      publishedServices.find((s) => s.slug === formData.type)?.title || "تبرع عام";
+
     submitMutation.mutate({ formData, file: receiptFile }, {
       onSuccess: () => {
-        setLocation(`/donation-success?amount=${formData.amount}&campaignName=${encodeURIComponent(formData.type === "water" ? "سقيا الماء" : formData.type === "ramadan-basket" ? "سلة رمضانية" : formData.type === "iftar" ? "إفطار صائم" : "تبرع عام")}&method=transfer`);
+        setLocation(`/donation-success?amount=${formData.amount}&campaignName=${encodeURIComponent(selectedServiceTitle)}&method=transfer`);
       }
     });
   };
@@ -334,33 +353,18 @@ export default function BankTransfer() {
                         />
                       </div>
                       <div className="space-y-2">
-                        <Label htmlFor="donorPhone">رقم الجوال</Label>
+                        <Label htmlFor="donorPhone">رقم الجوال (واتساب) *</Label>
                         <Input
                           id="donorPhone"
                           type="tel"
+                          required
                           value={formData.donorPhone}
                           onChange={(e) => setFormData(prev => ({ ...prev, donorPhone: e.target.value }))}
                           placeholder="05xxxxxxxx"
                           dir="ltr"
+                          data-testid="input-donor-phone"
                         />
                       </div>
-                    </div>
-
-                    <div className="space-y-2">
-                      <Label htmlFor="donorEmail">
-                        البريد الإلكتروني
-                        <span className="text-xs text-muted-foreground mr-2">(لاستلام تنبيهات حالة تبرعك)</span>
-                      </Label>
-                      <Input
-                        id="donorEmail"
-                        type="email"
-                        value={formData.donorEmail}
-                        onChange={(e) => setFormData(prev => ({ ...prev, donorEmail: e.target.value }))}
-                        placeholder="example@email.com"
-                        dir="ltr"
-                        data-testid="input-donor-email"
-                        autoComplete="email"
-                      />
                     </div>
 
                     <div className="grid grid-cols-2 gap-4">
@@ -385,11 +389,12 @@ export default function BankTransfer() {
                             <SelectValue placeholder="اختر نوع التبرع" />
                           </SelectTrigger>
                           <SelectContent className="bg-white border-2 shadow-xl">
-                            <SelectItem value="water" className="py-3 hover:bg-emerald-50 cursor-pointer border-b">سقيا الماء</SelectItem>
-                            <SelectItem value="ramadan-basket" className="py-3 hover:bg-emerald-50 cursor-pointer border-b">سلة رمضانية</SelectItem>
-                            <SelectItem value="iftar" className="py-3 hover:bg-emerald-50 cursor-pointer border-b">إفطار صائم</SelectItem>
-                            <SelectItem value="special-cases" className="py-3 hover:bg-emerald-50 cursor-pointer border-b">الحالات الخاصة</SelectItem>
-                            <SelectItem value="general" className="py-3 hover:bg-emerald-50 cursor-pointer">تبرع عام</SelectItem>
+                            <SelectItem value="general" className="py-3 hover:bg-emerald-50 cursor-pointer border-b">تبرع عام</SelectItem>
+                            {publishedServices.map((svc) => (
+                              <SelectItem key={svc.id} value={svc.slug} className="py-3 hover:bg-emerald-50 cursor-pointer border-b last:border-b-0">
+                                {svc.title}
+                              </SelectItem>
+                            ))}
                           </SelectContent>
                         </Select>
                       </div>
