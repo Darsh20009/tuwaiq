@@ -245,7 +245,10 @@ export function registerWhatsAppRoutes(app: Express, requireRole: (...roles: str
       text,
       kind: "manual",
       dedupeKey: `manual:${staffId}:${randomUUID()}`,
-      metadata: { staffId },
+      metadata: {
+        staffId,
+        ...(conversation?.replyJid ? { replyJid: conversation.replyJid } : {}),
+      },
     });
     const now = new Date();
     await whatsappConversations.updateOne(

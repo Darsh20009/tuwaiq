@@ -28,14 +28,53 @@ let stopping = false;
 let sendingMessage = false;
 let processingAssistant = false;
 
+function unwrapMessageContent(raw: any): any {
+  let content = raw;
+  for (let i = 0; i < 4 && content; i += 1) {
+    if (content.ephemeralMessage?.message) content = content.ephemeralMessage.message;
+    else if (content.viewOnceMessage?.message) content = content.viewOnceMessage.message;
+    else if (content.viewOnceMessageV2?.message) content = content.viewOnceMessageV2.message;
+    else if (content.documentWithCaptionMessage?.message) content = content.documentWithCaptionMessage.message;
+    else break;
+  }
+  return content;
+}
+
 function textFromMessage(message: any): string {
+  const content = unwrapMessageContent(message?.message);
   return String(
-    message?.message?.conversation ||
-      message?.message?.extendedTextMessage?.text ||
-      message?.message?.imageMessage?.caption ||
-      message?.message?.videoMessage?.caption ||
+    content?.conversation ||
+      content?.extendedTextMessage?.text ||
+      content?.imageMessage?.caption ||
+      content?.videoMessage?.caption ||
       "",
   ).trim().slice(0, 4000);
+}
+
+function resolveDirectSender(message: any): { conversationKey: string; replyJid: string } | null {
+  const remoteJid = String(message?.key?.remoteJid || "");
+  const remoteJidAlt = String(message?.key?.remoteJidAlt || "");
+  if (!remoteJid || remoteJid.endsWith("@g.us") || remoteJid === "status@broadcast" || remoteJid.endsWith("@newsletter")) {
+    return null;
+  }
+  const phoneJid = remoteJid.endsWith("@s.whatsapp.net")
+    ? remoteJid
+    : remoteJidAlt.endsWith("@s.whatsapp.net")
+      ? remoteJidAlt
+      : "";
+  if (phoneJid) {
+    const digits = phoneJid.split("@")[0].split(":")[0].replace(/\D/g, "");
+    if (digits.length >= 10 && digits.length <= 15) {
+      return { conversationKey: digits, replyJid: phoneJid };
+    }
+  }
+  if (remoteJid.endsWith("@lid")) {
+    const lidDigits = remoteJid.split("@")[0].split(":")[0].replace(/\D/g, "");
+    if (lidDigits.length >= 10 && lidDigits.length <= 15) {
+      return { conversationKey: lidDigits, replyJid: remoteJid };
+    }
+  }
+  return null;
 }
 
 function statusCodeFrom(error: any): number | undefined {
@@ -51,12 +90,12 @@ async function writeStatus(values: Record<string, unknown>) {
 }
 
 async function storeIncoming(message: any) {
-  const remoteJid = String(message?.key?.remoteJid || "");
   const providerMessageId = String(message?.key?.id || "");
-  if (!remoteJid.endsWith("@s.whatsapp.net") || !providerMessageId || message?.key?.fromMe) return;
-  const phone = remoteJid.split("@")[0].split(":")[0].replace(/\D/g, "");
+  if (!providerMessageId || message?.key?.fromMe) return;
+  const sender = resolveDirectSender(message);
   const text = textFromMessage(message);
-  if (!phone || !text) return;
+  if (!sender || !text) return;
+  const { conversationKey: phone, replyJid } = sender;
 
   const createdAt = new Date(Number(message.messageTimestamp || Math.floor(Date.now() / 1000)) * 1000);
   try {
@@ -74,6 +113,8 @@ async function storeIncoming(message: any) {
     throw error;
   }
 
+  console.log(`[WhatsApp Worker] Stored inbound message (replyJid type: ${replyJid.endsWith("@lid") ? "lid" : "pn"})`);
+
   const lowerText = text.toLowerCase().trim();
   const humanRequested = /^(موظف|موظفة|دعم بشري|كلم موظف|كلمني موظف|human|agent)$/i.test(lowerText);
   await whatsappConversations.updateOne(
@@ -81,6 +122,7 @@ async function storeIncoming(message: any) {
     {
       $set: {
         phone,
+        replyJid,
         lastMessageAt: createdAt,
         lastIncomingAt: createdAt,
         lastMessagePreview: text.slice(0, 160),
@@ -102,6 +144,7 @@ async function storeIncoming(message: any) {
       text: "وصل طلبك، وسيقوم أحد فريق خدمة العملاء بالرد عليك.",
       kind: "support",
       dedupeKey: `handoff:${providerMessageId}`,
+      metadata: { replyJid },
     });
     return;
   }
@@ -114,7 +157,7 @@ async function storeIncoming(message: any) {
   if (settings?.assistantEnabled && conversation?.aiEnabled !== false && pauseUntil <= Date.now()) {
     await whatsappConversations.updateOne(
       { phone, lastIncomingAt: createdAt },
-      { $set: { aiReplyDueAt: new Date(Date.now() + 5_000) } },
+      { $set: { aiReplyDueAt: new Date(Date.now() + 3_000) } },
     );
   }
 }
@@ -161,7 +204,11 @@ async function processDueAssistantReply() {
       text: result.reply,
       kind: "support",
       dedupeKey: `ai:${conversation.phone}:${lastIncomingAt.getTime()}`,
-      metadata: { aiGenerated: true, handoff: result.handoff },
+      metadata: {
+        aiGenerated: true,
+        handoff: result.handoff,
+        ...(conversation.replyJid ? { replyJid: conversation.replyJid } : {}),
+      },
     });
     await whatsappConversations.updateOne(
       { _id: conversation._id, lastIncomingAt },
@@ -247,7 +294,8 @@ async function startWhatsAppSocket(): Promise<void> {
       }
     });
 
-    nextSocket.ev.on("messages.upsert", ({ messages }: any) => {
+    nextSocket.ev.on("messages.upsert", ({ messages, type }: any) => {
+      if (type && type !== "notify") return;
       for (const message of messages || []) {
         void storeIncoming(message).catch((error) => {
           console.error("[WhatsApp Worker] Could not store inbound message:", error?.message || "unknown error");
@@ -348,7 +396,10 @@ async function sendNextQueuedMessage() {
     try {
       const attemptAt = new Date();
       await writeStatus({ lastMessageAttemptAt: attemptAt, workerId });
-      const sent = await socket.sendMessage(`${job.phone}@s.whatsapp.net`, { text: job.text });
+      const targetJid = typeof job.metadata?.replyJid === "string" && job.metadata.replyJid.includes("@")
+        ? job.metadata.replyJid
+        : `${job.phone}@s.whatsapp.net`;
+      const sent = await socket.sendMessage(targetJid, { text: job.text });
       const providerMessageId = String(sent?.key?.id || "");
       const sentAt = new Date();
       await whatsappJobs.updateOne(
