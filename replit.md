@@ -241,3 +241,9 @@ server/
   - `generateInvoicePDF(opts)` — formal invoice/receipt with table, payment details, totals
 - **Endpoint**: `POST /api/donations/:id/send-pdf` — accepts `{ email }`, generates both PDFs, emails as attachments
 - **`client/src/pages/PaymentResult.tsx`**: Success screen now shows email input for guest donors to receive their PDF documents without logging in
+
+## WhatsApp Baileys — Internal Test Only
+- The Baileys page at `/admin/whatsapp-lab` is a development-only proof of concept.
+- Never use it for customer login codes, donation receipts, donor campaigns, automated replies, or production WhatsApp accounts.
+- It only supports admin-initiated test messages and keeps received test text in process memory; the linked session is stored locally under an ignored data directory.
+- Production WhatsApp messaging requires an approved, supported provider and explicit donor consent.

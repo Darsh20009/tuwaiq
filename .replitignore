@@ -1,3 +1,4 @@
 /dist/
 /artifacts/mockup-sandbox/dist/
 /.vercel/
+.data/whatsapp-baileys-poc/

@@ -4,3 +4,7 @@ dist
 .DS_Store
 *.log
 .vercel
+/dist/
+/artifacts/mockup-sandbox/dist/
+/.vercel/
+.data/whatsapp-baileys-poc/

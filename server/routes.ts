@@ -69,6 +69,7 @@ import { DEFAULT_HOME_SECTIONS, HISTORICAL_DONATION_DEFAULT, siteAppearanceSchem
 import { LEGACY_CAMPAIGN_DEFAULTS } from "@shared/campaign-catalog";
 import { calculateDonationTotals } from "@shared/donation-totals";
 import { hashPasswordResetCode, normalizeMobileNumber, timingSafeHexEqual, toPublicUser, verifyStoredPassword } from "./core/authSecurity";
+import { registerWhatsAppBaileysPocRoutes } from "./modules/whatsapp-poc/whatsapp-poc.routes";
 
 // Simple in-memory rate limiter for sensitive endpoints
 const resetRateLimits = new Map<string, { count: number; resetAt: number }>();
@@ -129,6 +130,7 @@ export async function registerRoutes(
 ): Promise<Server> {
   // Connect mail logging to MongoDB
   setMailDb(db);
+  registerWhatsAppBaileysPocRoutes(app, requireRole);
 
   // Session and passport are initialized in index.ts before module routes
   // Only configure the passport strategies here
