@@ -105,6 +105,7 @@ export default function AdminWhatsApp() {
   });
 
   const status = statusQuery.data;
+  const statusUnavailable = statusQuery.isError;
   const conversations = conversationsQuery.data || [];
   const selectedConversation = useMemo(
     () => conversations.find((conversation) => conversation._id === selectedId),
@@ -156,7 +157,7 @@ export default function AdminWhatsApp() {
         </div>
         <div className="flex items-center gap-2 rounded-lg border bg-white px-3 py-2 text-sm">
           {status?.connection === "connected" ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : <CircleAlert className="h-4 w-4 text-amber-600" />}
-          <span>{status ? connectionNames[status.connection] : "جارٍ التحقق"}</span>
+          <span>{statusUnavailable ? "عامل الإنتاج غير متصل" : status ? connectionNames[status.connection] : "جارٍ التحقق"}</span>
           {status?.phone && <span className="text-muted-foreground">({status.phone})</span>}
         </div>
       </header>
@@ -165,7 +166,7 @@ export default function AdminWhatsApp() {
         <aside className="space-y-4">
           <section className="rounded-xl border bg-white p-4 shadow-sm">
             <h2 className="font-bold">ربط الرقم</h2>
-            <p className="mt-1 text-xs leading-5 text-muted-foreground">امسح QR بهاتف الاختبار/الجمعية من «الأجهزة المرتبطة». لا تستخدم رقمًا لا تملكه أو لا تديره.</p>
+            <p className="mt-1 text-xs leading-5 text-muted-foreground">سيظهر QR بعد تشغيل عامل Render. امسحه بهاتف الجمعية من «الأجهزة المرتبطة».</p>
             {status?.qr ? (
               <div className="mt-4 flex flex-col items-center gap-2 rounded-lg border border-dashed p-4">
                 <QRCodeSVG value={status.qr} size={208} level="M" />
@@ -173,7 +174,13 @@ export default function AdminWhatsApp() {
               </div>
             ) : (
               <div className="mt-4 rounded-lg bg-slate-50 p-4 text-sm text-muted-foreground">
-                {status?.connection === "connected" ? "تم ربط الرقم. سيعاد الاتصال تلقائيًا بعد إعادة تشغيل العامل." : "العامل سيعرض QR عند تشغيله في Render."}
+                {statusUnavailable
+                  ? "لا يوجد عامل واتساب إنتاجي متصل بهذه المعاينة؛ لذلك لا يوجد QR هنا."
+                  : status?.connection === "connected"
+                    ? "تم ربط الرقم. سيعاد الاتصال تلقائيًا بعد إعادة تشغيل العامل."
+                    : status?.connection === "qr"
+                      ? "انتهت صلاحية QR. أعد تشغيل العامل في Render لعرض رمز جديد."
+                      : "العامل غير متصل. سيظهر QR بعد نشره وتشغيله في Render."}
               </div>
             )}
             {status?.lastError && <p className="mt-3 rounded-lg bg-red-50 p-3 text-xs text-red-700">{status.lastError}</p>}
@@ -198,7 +205,7 @@ export default function AdminWhatsApp() {
             <p className="mt-2 text-xs leading-5 text-muted-foreground">
               {status?.aiConfigured
                 ? "يعتمد على الأسئلة الشائعة والخدمات المنشورة فقط. يحوّل استفسارات التبرعات والحسابات إلى الموظف."
-                : "أضف OPENAI_API_KEY إلى أسرار خدمة العامل في Render لتفعيل المجيب."}
+                : "المجيب الذكي غير مهيّأ على خدمة الإنتاج حاليًا."}
             </p>
           </section>
         </aside>

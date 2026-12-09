@@ -206,7 +206,7 @@ function AppleSignInButton() {
 
 export default function Login() {
   const [mode, setMode] = useState<"login" | "register">("login");
-  const [loginMethod, setLoginMethod] = useState<"password" | "whatsapp">("password");
+  const [loginMethod, setLoginMethod] = useState<"password" | "whatsapp">("whatsapp");
   const [whatsappOtpCode, setWhatsappOtpCode] = useState("");
   const [whatsappOtpSent, setWhatsappOtpSent] = useState(false);
   const [whatsappOtpBusy, setWhatsappOtpBusy] = useState(false);
