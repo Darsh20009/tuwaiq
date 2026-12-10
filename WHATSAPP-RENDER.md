@@ -8,7 +8,7 @@ The public site and API stay on Vercel. Baileys must run as a separate, always-o
 2. Use a Background Worker plan that supports a persistent disk. The disk at `/var/data` stores the linked WhatsApp session across restarts and deployments.
 3. Set `MONGODB_URI` in the worker's private environment settings to the **same production MongoDB database used by Vercel**. Do not use the Replit development database.
 4. Set `OPENAI_API_KEY` in Render only if the association wants to enable AI support. It is optional for OTP and donation receipts.
-5. In Vercel production, set `WHATSAPP_SEND_ENABLED=true` for the API. Keep it unset in Replit and test environments; the code fails closed unless it is set together with `NODE_ENV=production`.
+5. Set `WHATSAPP_SEND_ENABLED=true` on the production API host and the worker. If the API runs on Vercel, set it in Vercel Production; if the API runs on Render, set it on the Render web service too. Keep it unset in Replit and test environments; the code fails closed unless it is set together with `NODE_ENV=production`.
 6. Deploy the worker and deploy the matching API/frontend changes to Vercel. The worker writes its QR and status to MongoDB; the admin page reads them through the Vercel API.
 7. Sign in as an administrator, open `/admin/whatsapp`, and scan the temporary QR from the phone that owns the association's WhatsApp account using WhatsApp → Linked devices.
 8. Confirm the connected number and test a staff reply before relying on customer OTPs or receipts. The assistant starts disabled and can only be enabled when the worker is connected and `OPENAI_API_KEY` is configured.

@@ -55,10 +55,14 @@ function userMobileQuery(mobile: string) {
   };
 }
 
+function hasFreshWorkerHeartbeat(status: any, now = Date.now()) {
+  const heartbeat = status?.workerHeartbeatAt ? new Date(status.workerHeartbeatAt).getTime() : 0;
+  return Number.isFinite(heartbeat) && heartbeat > 0 && now - heartbeat < 60_000;
+}
+
 async function workerIsReady() {
   const status = await whatsappStatus.findOne({ _id: "main" });
-  const heartbeat = status?.workerHeartbeatAt ? new Date(status.workerHeartbeatAt).getTime() : 0;
-  return status?.connection === "connected" && Date.now() - heartbeat < 60_000;
+  return status?.connection === "connected" && hasFreshWorkerHeartbeat(status);
 }
 
 function maskPhone(value?: string | null) {
@@ -247,10 +251,12 @@ export function registerWhatsAppRoutes(app: Express, requireRole: (...roles: str
       whatsappJobs.countDocuments({ status: "failed" }),
       whatsappJobs.countDocuments({ status: "needs_review" }),
     ]);
+    const now = Date.now();
+    const workerOnline = hasFreshWorkerHeartbeat(status, now);
     const qrExpiresAt = status?.qrExpiresAt ? new Date(status.qrExpiresAt).getTime() : 0;
     res.json({
-      connection: status?.connection || "offline",
-      qr: qrExpiresAt > Date.now() ? status?.qr || null : null,
+      connection: workerOnline ? status?.connection || "offline" : "offline",
+      qr: workerOnline && qrExpiresAt > now ? status?.qr || null : null,
       phone: maskPhone(status?.phone),
       lastError: status?.lastError || null,
       connectedAt: status?.connectedAt || null,
@@ -361,15 +367,22 @@ export function registerWhatsAppRoutes(app: Express, requireRole: (...roles: str
 
   app.post("/api/admin/whatsapp/reconnect", productionEnabled, adminOnly, async (req, res) => {
     const resetAuth = req.body?.resetAuth === true;
+    const now = new Date();
     await whatsappStatus.updateOne(
       { _id: "main" },
       {
         $set: {
-          reconnectRequestedAt: new Date(),
+          reconnectRequestedAt: now,
           reconnectResetAuth: resetAuth,
-          updatedAt: new Date(),
+          connection: "connecting",
+          qr: null,
+          qrExpiresAt: null,
+          phone: null,
+          connectedAt: null,
+          lastError: null,
+          updatedAt: now,
         },
-        $setOnInsert: { createdAt: new Date() },
+        $setOnInsert: { createdAt: now },
       },
       { upsert: true },
     );

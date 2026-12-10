@@ -35,6 +35,7 @@ environment. Replit Secrets are not automatically copied to Vercel.
 | `SESSION_SECRET` | Strong session signing secret, at least 32 characters. |
 | `JWT_SECRET` | Required for the existing token-based authentication and privileged recurring-donation processing endpoint. |
 | `APP_URL`, `BASE_URL` | Canonical public domain for links, SEO and callbacks: `https://www.tuwaiqassociation.sa`. The apex redirects to `www`. |
+| `WHATSAPP_SEND_ENABLED` | Set to `true` in Production only after the Render WhatsApp worker is deployed and uses the same production MongoDB. Required for WhatsApp OTP and the admin QR page; keep unset in Preview and development. |
 | `RAJHI_ENVIRONMENT` | Optional gateway environment: `live` (default) or `test`. Use `test` only with the bank's test credentials and a reachable, non-production callback deployment. |
 | `RAJHI_TRANPORTAL_ID`, `RAJHI_TRANPORTAL_PASSWORD`, `RAJHI_RESOURCE_KEY` | Complete Al Rajhi credential set for the selected environment. In Vercel, this set takes priority over values saved in admin settings. |
 | `CRON_SECRET` | Strong secret used to authorize scheduled requests with `Authorization: Bearer …`. |
@@ -47,6 +48,14 @@ secret environment settings, not source code. Register
 `https://www.tuwaiqassociation.sa/api/auth/apple/callback` with Apple. Use the
 same canonical host for `BASE_URL` and `APP_URL`. MongoDB must allow connections
 from the Vercel environment. Payment providers may require approved outbound IPs.
+
+## Preserving visual-editor changes
+
+The visual editor saves page content and site settings in MongoDB; edits remain
+local in the editor until you press **Save changes**. A code deployment does not
+overwrite those database records. Keep the same production `MONGODB_URI` across
+deployments. If the new deployment points to a different database, the site can
+appear to have reverted to its defaults.
 
 For Rajhi payments, configure all three `RAJHI_*` variables together. If any of
 them is set, the app uses the environment set exclusively and reports missing

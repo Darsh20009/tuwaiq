@@ -374,7 +374,20 @@ export default function Login() {
                       +966
                     </div>
                   </div>
-                  {whatsappOtpError && <p className="mt-2 text-xs font-medium text-red-600" role="alert">{whatsappOtpError}</p>}
+                  {whatsappOtpError && (
+                    <div className="mt-2 space-y-1 text-xs font-medium text-red-600" role="alert">
+                      <p>{whatsappOtpError}</p>
+                      {authMode === "whatsapp" && (
+                        <button
+                          type="button"
+                          onClick={() => switchAuthMode("password")}
+                          className="font-bold text-primary underline underline-offset-2"
+                        >
+                          جرّب الدخول بكلمة المرور إذا كانت مضبوطة لحسابك
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {authMode === "password" && (

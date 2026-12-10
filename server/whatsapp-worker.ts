@@ -256,6 +256,8 @@ async function startWhatsAppSocket(): Promise<void> {
     });
 
     nextSocket.ev.on("connection.update", (update: any) => {
+      if (socket !== nextSocket || stopping) return;
+
       if (update.qr) {
         void writeStatus({
           connection: "qr",
@@ -456,11 +458,15 @@ async function checkReconnectRequest() {
     connected = false;
     const prevSocket = socket;
     socket = null;
-    try {
-      prevSocket?.end?.(new Error("Reconnect requested by admin"));
-    } catch {}
     if (resetAuth) {
+      try {
+        await prevSocket?.logout?.("Admin requested a fresh QR pairing");
+      } catch {}
       await fs.rm(authDir, { recursive: true, force: true }).catch(() => {});
+    } else {
+      try {
+        prevSocket?.end?.(new Error("Reconnect requested by admin"));
+      } catch {}
     }
     reconnectAttempt = 0;
     await startWhatsAppSocket();

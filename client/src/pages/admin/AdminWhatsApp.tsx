@@ -1,8 +1,19 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { QRCodeSVG } from "qrcode.react";
-import { Bot, CheckCircle2, CircleAlert, Loader2, MessageCircle, RefreshCw, Send, UserRound } from "lucide-react";
+import { Bot, CheckCircle2, CircleAlert, Loader2, MessageCircle, RefreshCw, Send, Unlink, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 
@@ -108,6 +119,7 @@ export default function AdminWhatsApp() {
 
   const status = statusQuery.data;
   const statusUnavailable = statusQuery.isError;
+  const statusErrorMessage = statusQuery.error instanceof Error ? statusQuery.error.message : "";
   const conversations = conversationsQuery.data || [];
   const selectedConversation = useMemo(
     () => conversations.find((conversation) => conversation._id === selectedId),
@@ -194,7 +206,11 @@ export default function AdminWhatsApp() {
         </div>
         <div className="flex items-center gap-2 rounded-lg border bg-white px-3 py-2 text-sm">
           {status?.connection === "connected" ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : <CircleAlert className="h-4 w-4 text-amber-600" />}
-          <span>{statusUnavailable ? "عامل واتساب غير متصل" : status ? connectionNames[status.connection] : "جارٍ التحقق"}</span>
+          <span>
+            {statusUnavailable
+              ? statusErrorMessage.includes("غير مفعّلة") ? "واتساب غير مفعّل" : "تعذّر التحقق"
+              : status ? connectionNames[status.connection] : "جارٍ التحقق"}
+          </span>
           {status?.phone && <span className="text-muted-foreground">({status.phone})</span>}
         </div>
       </header>
@@ -205,16 +221,54 @@ export default function AdminWhatsApp() {
             <div className="flex items-center justify-between gap-2">
               <h2 className="font-bold">ربط الرقم</h2>
               {!statusUnavailable && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => requestReconnect(status?.connection === "logged_out" || status?.connection === "connected")}
-                  disabled={mutation.isPending}
-                  className="gap-1.5 text-xs"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${mutation.isPending ? "animate-spin" : ""}`} />
-                  {status?.connection === "connected" ? "تغيير الرقم" : "تحديث QR"}
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => requestReconnect(status?.connection === "logged_out")}
+                    disabled={mutation.isPending}
+                    className="gap-1.5 text-xs"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${mutation.isPending ? "animate-spin" : ""}`} />
+                    {status?.connection === "connected"
+                      ? "إعادة الاتصال"
+                      : status?.connection === "qr" || status?.connection === "logged_out"
+                        ? "تحديث QR"
+                        : "بدء الربط"}
+                  </Button>
+                  {status?.connection === "connected" && (
+                    <AlertDialog>
+                      <AlertDialogTrigger asChild>
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          disabled={mutation.isPending}
+                          className="gap-1.5 text-xs"
+                        >
+                          <Unlink className="h-3.5 w-3.5" />
+                          فك الربط
+                        </Button>
+                      </AlertDialogTrigger>
+                      <AlertDialogContent dir="rtl">
+                        <AlertDialogHeader>
+                          <AlertDialogTitle>فك ربط رقم واتساب؟</AlertDialogTitle>
+                          <AlertDialogDescription>
+                            سيُسجّل خروج الجهاز الحالي ويحذف جلسة الربط المحفوظة، ثم يبدأ إنشاء QR جديد. ستحتاج إلى مسحه بهاتف الجمعية لإعادة الاتصال.
+                          </AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                          <AlertDialogCancel>إلغاء</AlertDialogCancel>
+                          <AlertDialogAction
+                            onClick={() => requestReconnect(true)}
+                            className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                          >
+                            فك الربط وإنشاء QR
+                          </AlertDialogAction>
+                        </AlertDialogFooter>
+                      </AlertDialogContent>
+                    </AlertDialog>
+                  )}
+                </div>
               )}
             </div>
             <p className="mt-1 text-xs leading-5 text-muted-foreground">امسح رمز QR بهاتف الجمعية من واتساب ← الأجهزة المرتبطة.</p>
@@ -226,7 +280,16 @@ export default function AdminWhatsApp() {
             ) : (
               <div className="mt-4 rounded-lg bg-slate-50 p-4 text-sm text-muted-foreground">
                 {statusUnavailable
-                  ? "خدمة واتساب غير مفعّلة في هذه البيئة حاليًا."
+                  ? (
+                    <>
+                      <p>{statusErrorMessage || "تعذّر قراءة حالة واتساب من خادم الموقع."}</p>
+                      {statusErrorMessage.includes("غير مفعّلة") && (
+                        <p className="mt-2">
+                          فعّل WHATSAPP_SEND_ENABLED=true على خادم API في بيئة Production ثم أعد نشره.
+                        </p>
+                      )}
+                    </>
+                  )
                   : status?.connection === "connected"
                     ? "تم ربط الرقم بنجاح. سيعاد الاتصال تلقائيًا عند إعادة تشغيل العامل."
                     : status?.connection === "qr"
