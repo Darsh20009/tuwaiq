@@ -65,3 +65,6 @@ CPANEL_SMTP_HOST = "server222.web-hosting.com"
 CPANEL_SMTP_PORT = "465"
 CPANEL_SMTP_USER = "info@qirox.online"
 CPANEL_USERNAME = "rfpeddku"
+
+[userenv.production]
+QIROX_WHATSAPP_PROJECT_ID = "6b1e7e31508a6184c9aeeff1"
