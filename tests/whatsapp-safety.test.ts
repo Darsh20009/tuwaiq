@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 process.env.MONGODB_URI ||= "mongodb://127.0.0.1:27017/tuwaiq-test";
-const { isWhatsAppProductionEnabled, normalizeWhatsAppPhone } =
+const { isWhatsAppEnabled, isWhatsAppProductionEnabled, normalizeWhatsAppPhone } =
   await import("../server/modules/whatsapp/whatsapp-store");
 const { isQiroxFallbackEnabled, qiroxIdempotencyKey, sendWhatsAppViaQirox } =
   await import("../server/modules/whatsapp/qirox-client");
@@ -10,10 +10,13 @@ const { isQiroxFallbackEnabled, qiroxIdempotencyKey, sendWhatsAppViaQirox } =
 test("WhatsApp outbound gate stays closed outside production", () => {
   const originalNodeEnv = process.env.NODE_ENV;
   const originalFlag = process.env.WHATSAPP_SEND_ENABLED;
+  const originalDevFlag = process.env.WHATSAPP_DEV_LIVE_TEST;
   try {
     process.env.NODE_ENV = "development";
     process.env.WHATSAPP_SEND_ENABLED = "true";
     assert.equal(isWhatsAppProductionEnabled(), false);
+    process.env.WHATSAPP_DEV_LIVE_TEST = "true";
+    assert.equal(isWhatsAppEnabled(), false);
 
     process.env.NODE_ENV = "production";
     delete process.env.WHATSAPP_SEND_ENABLED;
@@ -28,6 +31,8 @@ test("WhatsApp outbound gate stays closed outside production", () => {
     else process.env.NODE_ENV = originalNodeEnv;
     if (originalFlag === undefined) delete process.env.WHATSAPP_SEND_ENABLED;
     else process.env.WHATSAPP_SEND_ENABLED = originalFlag;
+    if (originalDevFlag === undefined) delete process.env.WHATSAPP_DEV_LIVE_TEST;
+    else process.env.WHATSAPP_DEV_LIVE_TEST = originalDevFlag;
   }
 });
 

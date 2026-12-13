@@ -556,7 +556,7 @@ async function checkDailyReportSchedule() {
 
 async function main() {
   if (!isWhatsAppEnabled()) {
-    throw new Error("Set NODE_ENV=production and WHATSAPP_SEND_ENABLED=true (or WHATSAPP_DEV_LIVE_TEST=true) before starting the WhatsApp worker");
+    throw new Error("Set NODE_ENV=production and WHATSAPP_SEND_ENABLED=true before starting the WhatsApp worker");
   }
   if (!process.env.MONGODB_URI) throw new Error("MONGODB_URI is required for the WhatsApp worker");
   await connectToMongo();

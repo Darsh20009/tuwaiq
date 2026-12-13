@@ -35,10 +35,7 @@ export function isWhatsAppProductionEnabled() {
 }
 
 export function isWhatsAppEnabled() {
-  return (
-    isWhatsAppProductionEnabled() ||
-    (process.env.NODE_ENV !== "test" && process.env.WHATSAPP_DEV_LIVE_TEST === "true")
-  );
+  return isWhatsAppProductionEnabled();
 }
 
 export async function ensureWhatsAppIndexes() {
