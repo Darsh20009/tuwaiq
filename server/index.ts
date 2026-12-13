@@ -418,8 +418,8 @@ export async function initializeApplication() {
   async function autoRecoverPendingRajhi() {
     try {
       const s = await db.collection("settings").findOne({}) as any;
-      const { inquireRajhiPayment, resolveRajhiCredentials } = await import("./rajhi");
-      const credentialResolution = resolveRajhiCredentials(s);
+      const { inquireRajhiPayment, resolveRajhiPaymentCredentials } = await import("./rajhi");
+      const credentialResolution = resolveRajhiPaymentCredentials(s);
       if (!credentialResolution.configured || !credentialResolution.credentials) return;
       const { tranportalId: tId, tranportalPassword: tPwd, resourceKey: rKey } =
         credentialResolution.credentials;
