@@ -4,8 +4,9 @@ import { DonationModel } from "../../models/Donation.model";
 import {
   initiateRajhiPayment,
   inquireRajhiPayment,
-  resolveRajhiCredentials,
+  resolveRajhiPaymentCredentials,
   RajhiTransportError,
+  RajhiGatewayResponseError,
   verifyRajhiCallback,
 } from "../../rajhi";
 import { updateDonationStatus, createDonation, getDonationById } from "../donations/donations.service";
@@ -24,6 +25,21 @@ export class RajhiInitiationUnknownError extends AppError {
       503,
     );
     this.name = "RajhiInitiationUnknownError";
+  }
+}
+
+export class RajhiGatewayRejectedError extends AppError {
+  readonly code = "RAJHI_GATEWAY_REJECTED";
+
+  constructor(
+    readonly donationId: string,
+    readonly supportId?: string,
+  ) {
+    super(
+      "رفضت بوابة الراجحي طلب بدء الدفع أو أعادت ردًا غير صالح. لا تعاود المحاولة قبل مراجعة حالة الطلب.",
+      502,
+    );
+    this.name = "RajhiGatewayRejectedError";
   }
 }
 
@@ -47,10 +63,22 @@ export async function initiateRajhi(params: {
   userId?: string;
   campaignId?: string;
 }): Promise<{ redirectUrl: string; donationId: string }> {
-  const siteSettings = await getSiteSettings();
-  const credentialResolution = resolveRajhiCredentials(siteSettings);
+  if (process.env.NODE_ENV !== "production" && process.env.RAJHI_ENVIRONMENT?.trim().toLowerCase() !== "test") {
+    throw new AppError(
+      "الدفع الحي غير متاح من معاينة Replit. ضع بيانات الإنتاج في Vercel Production، واستخدم بيانات اختبار منفصلة للمعاينة.",
+      503,
+    );
+  }
+  const siteSettings = process.env.NODE_ENV === "production" ? await getSiteSettings() : {};
+  const credentialResolution = resolveRajhiPaymentCredentials(siteSettings);
 
   if (!credentialResolution.configured || !credentialResolution.credentials) {
+    if (process.env.NODE_ENV !== "production") {
+      throw new AppError(
+        "بيانات اختبار الراجحي غير مكتملة. استخدم متغيرات RAJHI_TEST_* مع بيئة الاختبار فقط.",
+        503,
+      );
+    }
     throw new ValidationError("إعدادات بوابة الراجحي غير مكتملة");
   }
   const { tranportalId, tranportalPassword, resourceKey } = credentialResolution.credentials;
@@ -91,6 +119,9 @@ export async function initiateRajhi(params: {
   } catch (error) {
     if (error instanceof RajhiTransportError) {
       throw new RajhiInitiationUnknownError(donationId);
+    }
+    if (error instanceof RajhiGatewayResponseError) {
+      throw new RajhiGatewayRejectedError(donationId, error.supportId);
     }
     throw error;
   }

@@ -28,7 +28,7 @@ import crypto from "crypto";
  */
 
 export type RajhiGatewayEnvironment = "test" | "live";
-export type RajhiCredentialSource = "environment" | "admin_settings" | "none";
+export type RajhiCredentialSource = "environment" | "admin_settings" | "test_environment" | "none";
 
 export interface RajhiCredentials {
   tranportalId: string;
@@ -104,6 +104,38 @@ export function resolveRajhiCredentials(
   };
 }
 
+export function resolveRajhiPaymentCredentials(
+  siteSettings: Record<string, unknown> | null | undefined,
+  env: Record<string, string | undefined> = process.env,
+): RajhiCredentialResolution {
+  if (env.NODE_ENV === "production") {
+    return resolveRajhiCredentials(siteSettings, env);
+  }
+
+  if (env.RAJHI_ENVIRONMENT?.trim().toLowerCase() !== "test") {
+    return {
+      configured: false,
+      source: "none",
+      missingFields: ["test gateway environment"],
+    };
+  }
+
+  const credentials: RajhiCredentials = {
+    tranportalId: env.RAJHI_TEST_TRANPORTAL_ID?.trim() || "",
+    tranportalPassword: env.RAJHI_TEST_TRANPORTAL_PASSWORD?.trim() || "",
+    resourceKey: env.RAJHI_TEST_RESOURCE_KEY?.trim() || "",
+  };
+  const fields: Array<[keyof RajhiCredentials, string]> = [
+    ["tranportalId", "Test Tranportal ID"],
+    ["tranportalPassword", "Test Tranportal password"],
+    ["resourceKey", "Test resource key"],
+  ];
+  const missingFields = fields.filter(([key]) => !credentials[key]).map(([, label]) => label);
+  return missingFields.length
+    ? { configured: false, source: "test_environment", missingFields }
+    : { configured: true, source: "test_environment", credentials, missingFields: [] };
+}
+
 export function getRajhiGatewayEndpoints(environment = process.env.RAJHI_ENVIRONMENT) {
   const isTest = environment?.trim().toLowerCase() === "test";
   const origin = isTest
@@ -125,6 +157,17 @@ export class RajhiTransportError extends Error {
     super("Rajhi payment request did not receive a complete response");
     this.name = "RajhiTransportError";
     this.transportCode = transportCode;
+  }
+}
+
+export class RajhiGatewayResponseError extends Error {
+  constructor(
+    readonly httpStatus: number,
+    readonly responseKind: "rejected" | "invalid_response",
+    readonly supportId?: string,
+  ) {
+    super("Rajhi gateway rejected the request or returned an invalid response");
+    this.name = "RajhiGatewayResponseError";
   }
 }
 
@@ -454,8 +497,13 @@ export async function initiateRajhiPayment(params: {
     console.error("[Rajhi] Payment initiation transport failure", { transportCode });
     throw new RajhiTransportError(transportCode);
   }
-  if (response.status !== 200) {
-    console.error("[Rajhi] Gateway HTTP error:", response.status);
+  const supportId = responseText.match(/Support ID is:\s*([0-9]+)/i)?.[1];
+  if (!response.ok) {
+    console.error("[Rajhi] Gateway rejected payment initiation", {
+      status: response.status,
+      hasSupportId: Boolean(supportId),
+    });
+    throw new RajhiGatewayResponseError(response.status, "rejected", supportId);
   }
 
   // 4. Parse gateway JSON response
@@ -463,12 +511,17 @@ export async function initiateRajhiPayment(params: {
   try {
     responseData = JSON.parse(responseText);
   } catch {
-    throw new Error(`Al Rajhi gateway returned non-JSON: ${responseText.slice(0, 300)}`);
+    console.error("[Rajhi] Gateway returned an invalid response", {
+      status: response.status,
+      hasSupportId: Boolean(supportId),
+    });
+    throw new RajhiGatewayResponseError(response.status, "invalid_response", supportId);
   }
 
   const first = responseData[0];
   if (!first || first.status !== "1") {
-    throw new Error(`Al Rajhi gateway error — status: ${first?.status}, errorText: ${first?.errorText}, result: ${first?.result}`);
+    console.error("[Rajhi] Gateway declined payment initiation", { status: response.status });
+    throw new RajhiGatewayResponseError(response.status, "rejected");
   }
 
   // 5. Extract PaymentID and build redirect URL from the gateway response.
@@ -485,7 +538,7 @@ export async function initiateRajhiPayment(params: {
   const resultStr = first.result || "";
 
   if (!resultStr) {
-    throw new Error(`Al Rajhi gateway returned empty result: "${JSON.stringify(first)}"`);
+    throw new RajhiGatewayResponseError(response.status, "invalid_response");
   }
 
   let paymentId: string;
