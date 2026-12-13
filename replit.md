@@ -187,6 +187,7 @@ Integration file: `server/rajhi.ts`
 - Encrypts the provider request with AES-256-CBC and sends it server-to-server.
 - The gateway returns a `PaymentID`; the browser is redirected to its hosted payment page.
 - The gateway callback must contain encrypted `trandata`; plain success fields are not trusted.
+- Live Rajhi credentials belong only in Vercel Production. Non-production payment initiation is blocked unless `RAJHI_ENVIRONMENT=test` and a separate complete `RAJHI_TEST_*` credential set is configured; never copy live credentials into Replit.
 
 Payment gateway credentials are private and must be stored only in protected
 environment settings or the authorized admin settings flow. Credentials that
@@ -214,6 +215,7 @@ Al Rajhi gateway page → Neoleap POSTs to /api/donations/rajhi-callback → ver
 - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` — SMTP fallback
 - `APP_URL` — Base URL for links (production: https://tuwaiq.tuwaiqassociation.sa)
 - `RAJHI_TRANPORTAL_ID`, `RAJHI_TRANPORTAL_PASSWORD`, `RAJHI_RESOURCE_KEY` — production gateway secrets; configure all three together in Vercel
+- `RAJHI_TEST_TRANPORTAL_ID`, `RAJHI_TEST_TRANPORTAL_PASSWORD`, `RAJHI_TEST_RESOURCE_KEY` — optional test-only credentials for non-production with `RAJHI_ENVIRONMENT=test`
 
 ## File Structure
 ```

@@ -4,6 +4,7 @@ import {
   initiateRajhi,
   initiateBankTransfer,
   RajhiInitiationUnknownError,
+  RajhiGatewayRejectedError,
 } from "../payments/payments.service";
 import { handleError } from "../../core/errors";
 import { db } from "../../db";
@@ -86,6 +87,16 @@ export async function createDonation(req: Request, res: Response): Promise<void>
 
     res.status(201).json({ success: true, donation });
   } catch (err: any) {
+    if (err instanceof RajhiGatewayRejectedError) {
+      res.status(502).json({
+        success: false,
+        code: err.code,
+        message: `${err.message} رقم متابعة التبرع: ${err.donationId}`,
+        donationId: err.donationId,
+        ...(err.supportId ? { supportId: err.supportId } : {}),
+      });
+      return;
+    }
     if (err instanceof RajhiInitiationUnknownError) {
       res.status(503).json({
         success: false,

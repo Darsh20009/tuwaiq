@@ -4,6 +4,7 @@ import { DonationModel } from "../../models/Donation.model";
 import {
   initiateRajhiPayment,
   inquireRajhiPayment,
+  resolveRajhiCredentials,
   resolveRajhiPaymentCredentials,
   RajhiTransportError,
   RajhiGatewayResponseError,

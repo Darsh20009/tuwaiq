@@ -62,11 +62,14 @@ export function useDonations() {
     onError: (error: any) => {
       const isDisabled = error?.code === "METHOD_DISABLED";
       const isGatewayUnconfirmed = error?.code === "RAJHI_RESULT_UNKNOWN";
+      const isGatewayRejected = error?.code === "RAJHI_GATEWAY_REJECTED";
       toast({
         title: isDisabled
           ? "طريقة الدفع غير متاحة"
           : isGatewayUnconfirmed
             ? "نتيجة الدفع غير مؤكدة"
+            : isGatewayRejected
+              ? "بوابة الدفع رفضت الطلب"
             : "تعذر إتمام التبرع",
         description: error?.hint || (error as Error).message,
         variant: "destructive",

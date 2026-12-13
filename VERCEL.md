@@ -38,6 +38,7 @@ environment. Replit Secrets are not automatically copied to Vercel.
 | `WHATSAPP_SEND_ENABLED` | Set to `true` in Production only after the Render WhatsApp worker is deployed and uses the same production MongoDB. Required for WhatsApp OTP and the admin QR page; keep unset in Preview and development. |
 | `RAJHI_ENVIRONMENT` | Optional gateway environment: `live` (default) or `test`. Use `test` only with the bank's test credentials and a reachable, non-production callback deployment. |
 | `RAJHI_TRANPORTAL_ID`, `RAJHI_TRANPORTAL_PASSWORD`, `RAJHI_RESOURCE_KEY` | Complete Al Rajhi credential set for the selected environment. In Vercel, this set takes priority over values saved in admin settings. |
+| `RAJHI_TEST_TRANPORTAL_ID`, `RAJHI_TEST_TRANPORTAL_PASSWORD`, `RAJHI_TEST_RESOURCE_KEY` | Test-only credential names for non-production runtimes. Never put live credentials in Replit or preview environments. |
 | `CRON_SECRET` | Strong secret used to authorize scheduled requests with `Authorization: Bearer …`. |
 | `ENABLE_PAYMENT_JOBS` | Set to `true` **only** in Production after deliberately configuring and testing the payment and email services. Otherwise scheduled requests return 503 without processing donations. |
 

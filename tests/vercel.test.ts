@@ -19,8 +19,10 @@ import {
   getRajhiGatewayEndpoints,
   initiateRajhiPayment,
   inquireRajhiPayment,
+  RajhiGatewayResponseError,
   RajhiTransportError,
   resolveRajhiCredentials,
+  resolveRajhiPaymentCredentials,
   verifyRajhiCallback,
 } from "../server/rajhi";
 import {
@@ -271,6 +273,37 @@ test("Rajhi credentials fall back to a complete admin set only when env is empty
   assert.equal(result.credentials?.tranportalId, "admin-id");
 });
 
+test("development payment resolution never uses production Rajhi credentials", () => {
+  const liveValues = {
+    NODE_ENV: "development",
+    RAJHI_TRANPORTAL_ID: "live-id",
+    RAJHI_TRANPORTAL_PASSWORD: "live-password",
+    RAJHI_RESOURCE_KEY: "live-resource-key",
+  };
+  const blocked = resolveRajhiPaymentCredentials({
+    rajhiTranportalId: "admin-live-id",
+    rajhiTranportalPassword: "admin-live-password",
+    rajhiResourceKey: "admin-live-key",
+  }, liveValues);
+  assert.equal(blocked.configured, false);
+  assert.equal(blocked.source, "none");
+
+  const testResolution = resolveRajhiPaymentCredentials({}, {
+    ...liveValues,
+    RAJHI_ENVIRONMENT: "test",
+    RAJHI_TEST_TRANPORTAL_ID: "sandbox-id",
+    RAJHI_TEST_TRANPORTAL_PASSWORD: "sandbox-password",
+    RAJHI_TEST_RESOURCE_KEY: "sandbox-resource-key",
+  });
+  assert.equal(testResolution.configured, true);
+  assert.equal(testResolution.source, "test_environment");
+  assert.deepEqual(testResolution.credentials, {
+    tranportalId: "sandbox-id",
+    tranportalPassword: "sandbox-password",
+    resourceKey: "sandbox-resource-key",
+  });
+});
+
 test("Rajhi admin diagnostic never submits a payment or renders credential values", async () => {
   const source = await readFile(
     new URL("../server/modules/donations/donations.controller.ts", import.meta.url),
@@ -389,6 +422,38 @@ test("Rajhi transport failures are reported safely without retrying payment", as
       },
     );
     assert.equal(attempts, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Rajhi WAF HTML is classified without logging or returning its body", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(
+    "<html>Request Rejected. Support ID is: 987654321</html>",
+    { status: 200, headers: { "content-type": "text/html" } },
+  )) as typeof fetch;
+
+  try {
+    await assert.rejects(
+      () => initiateRajhiPayment({
+        tranportalId: "test-portal-id",
+        tranportalPassword: "test-only-password",
+        resourceKey: "12345678901234567890123456789012",
+        amountSAR: 12,
+        orderId: "test-order-id",
+        approvalUrl: "https://tuwaiq.tuwaiqassociation.sa/api/donations/rajhi-callback",
+        errorUrl: "https://tuwaiq.tuwaiqassociation.sa/api/donations/rajhi-callback",
+      }),
+      (error: any) => {
+        assert.ok(error instanceof RajhiGatewayResponseError);
+        assert.equal(error.httpStatus, 200);
+        assert.equal(error.responseKind, "invalid_response");
+        assert.equal(error.supportId, "987654321");
+        assert.doesNotMatch(error.message, /Request Rejected|987654321/);
+        return true;
+      },
+    );
   } finally {
     globalThis.fetch = originalFetch;
   }
