@@ -15,6 +15,7 @@ import {
   whatsappStatus,
 } from "./whatsapp-store";
 import { DEFAULT_DAILY_REPORT_PHONE, queueDailyWhatsAppReport } from "./whatsapp-daily-report";
+import { isQiroxFallbackEnabled, sendWhatsAppViaQirox } from "./qirox-client";
 
 const otpRequestCounts = new Map<string, { count: number; resetAt: number }>();
 
@@ -93,7 +94,9 @@ export function registerWhatsAppRoutes(app: Express, requireRole: (...roles: str
     if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32) {
       return res.status(503).json({ message: "خدمة رمز الدخول غير مهيأة." });
     }
-    if (!(await workerCanDeliver())) {
+    const workerOnlineAndReady = await workerCanDeliver();
+    const directQiroxReady = !workerOnlineAndReady && isQiroxFallbackEnabled();
+    if (!workerOnlineAndReady && !directQiroxReady) {
       return res.status(503).json({ message: "واتساب غير متصل حاليًا. حاول لاحقًا." });
     }
 
@@ -126,14 +129,60 @@ export function registerWhatsAppRoutes(app: Express, requireRole: (...roles: str
       expiresAt: new Date(now.getTime() + 5 * 60_000),
     });
 
+    const targetPhone = normalizeWhatsAppPhone(user?.mobile || user?.phone || `966${mobile}`);
+    const otpText = `رمز دخولك إلى جمعية طويق: ${code}\nصالح لمدة 5 دقائق. لا تشاركه مع أي شخص.`;
+    const dedupeKey = `otp:${challenge.insertedId.toString()}`;
+    const metadata = user?._id
+      ? { userId: user._id.toString(), recipientName: user.name || undefined }
+      : { newRegistration: true };
+
     try {
-      await enqueueWhatsAppMessage({
-        phone: user?.mobile || user?.phone || `966${mobile}`,
-        text: `رمز دخولك إلى جمعية طويق: ${code}\nصالح لمدة 5 دقائق. لا تشاركه مع أي شخص.`,
-        kind: "otp",
-        dedupeKey: `otp:${challenge.insertedId.toString()}`,
-        metadata: user?._id ? { userId: user._id.toString() } : { newRegistration: true },
-      });
+      if (workerOnlineAndReady) {
+        await enqueueWhatsAppMessage({
+          phone: targetPhone || `966${mobile}`,
+          text: otpText,
+          kind: "otp",
+          dedupeKey,
+          metadata,
+        });
+      } else {
+        const sent = await sendWhatsAppViaQirox({
+          phone: targetPhone || `966${mobile}`,
+          text: otpText,
+          kind: "otp",
+          dedupeKey,
+          metadata,
+        });
+        const sentAt = new Date();
+        await whatsappJobs.insertOne({
+          phone: targetPhone || `966${mobile}`,
+          text: "",
+          kind: "otp",
+          dedupeKey,
+          status: "sent",
+          attempts: 1,
+          maxAttempts: 1,
+          createdAt: now,
+          nextAttemptAt: now,
+          sentAt,
+          providerMessageId: sent.providerMessageId,
+          deliveryProvider: "qirox",
+          metadata,
+        }).catch(() => {});
+        await whatsappStatus.updateOne(
+          { _id: "main" },
+          {
+            $set: {
+              lastSentAt: sentAt,
+              lastMessageAttemptAt: sentAt,
+              lastOutboundProvider: "qirox",
+              qiroxFallbackAvailable: true,
+              updatedAt: sentAt,
+            },
+          },
+          { upsert: true },
+        ).catch(() => {});
+      }
     } catch (error) {
       await whatsappOtpChallenges.updateOne(
         { _id: challenge.insertedId },
@@ -265,8 +314,8 @@ export function registerWhatsAppRoutes(app: Express, requireRole: (...roles: str
       workerHeartbeatAt: status?.workerHeartbeatAt || null,
       assistantEnabled: settings?.assistantEnabled === true,
       aiConfigured: status?.aiConfigured === true,
-      qiroxFallbackAvailable: workerOnline && status?.qiroxFallbackAvailable === true,
-      lastOutboundProvider: workerOnline ? status?.lastOutboundProvider || null : null,
+      qiroxFallbackAvailable: (workerOnline && status?.qiroxFallbackAvailable === true) || isQiroxFallbackEnabled(),
+      lastOutboundProvider: status?.lastOutboundProvider || null,
       dailyReportPhone: settings?.dailyReportPhone || DEFAULT_DAILY_REPORT_PHONE,
       lastDailyReportDate: settings?.lastDailyReportDate || null,
       queue: { waiting: queued, failed, needsReview: review },
