@@ -11,7 +11,7 @@ import { db } from "../../db";
 import {
   getRajhiGatewayEndpoints,
   inquireRajhiPayment,
-  resolveRajhiCredentials,
+  resolveRajhiPaymentCredentials,
   verifyRajhiCallback,
 } from "../../rajhi";
 import { DonationModel } from "../../models/Donation.model";
@@ -312,7 +312,7 @@ export async function getDeletedDonations(req: Request, res: Response): Promise<
 export async function rajhiDebug(_req: Request, res: Response): Promise<void> {
   try {
     const siteSettings = await db.collection("settings").findOne({});
-    const credentialResolution = resolveRajhiCredentials(siteSettings as Record<string, unknown> | null);
+    const credentialResolution = resolveRajhiPaymentCredentials(siteSettings as Record<string, unknown> | null);
     const baseUrl = getPublicBaseUrl(process.env.BASE_URL);
     const callbackUrl = `${baseUrl}/api/donations/rajhi-callback`;
     const endpoints = getRajhiGatewayEndpoints();
@@ -407,7 +407,7 @@ export async function handleRajhiCallback(req: Request, res: Response): Promise<
     }
 
     const siteSettings = await db.collection("settings").findOne({});
-    const credentialResolution = resolveRajhiCredentials(siteSettings as Record<string, unknown> | null);
+    const credentialResolution = resolveRajhiPaymentCredentials(siteSettings as Record<string, unknown> | null);
     const resourceKey = credentialResolution.credentials?.resourceKey;
 
     if (!resourceKey) {
@@ -469,7 +469,7 @@ export async function handleRajhiCallback(req: Request, res: Response): Promise<
     const runInquiry = async (): Promise<{ queried: boolean; successful: boolean; result: string; amount?: number }> => {
       try {
         const s2 = (await db.collection("settings").findOne({})) as any;
-        const credentialResolution = resolveRajhiCredentials(s2);
+        const credentialResolution = resolveRajhiPaymentCredentials(s2);
         if (!credentialResolution.configured || !credentialResolution.credentials) {
           return { queried: false, successful: false, result: "" };
         }
@@ -594,7 +594,7 @@ export async function rajhiInquiry(req: Request, res: Response): Promise<void> {
     const rajhiRef = d.rajhiRef;
 
     const siteSettings = await db.collection("settings").findOne({});
-    const credentialResolution = resolveRajhiCredentials(siteSettings as Record<string, unknown> | null);
+    const credentialResolution = resolveRajhiPaymentCredentials(siteSettings as Record<string, unknown> | null);
 
     if (!credentialResolution.configured || !credentialResolution.credentials) {
       res.json({
@@ -658,7 +658,7 @@ export async function rajhiInquiry(req: Request, res: Response): Promise<void> {
 export async function rajhiRecoverPending(req: Request, res: Response): Promise<void> {
   try {
     const siteSettings = await db.collection("settings").findOne({});
-    const credentialResolution = resolveRajhiCredentials(siteSettings as Record<string, unknown> | null);
+    const credentialResolution = resolveRajhiPaymentCredentials(siteSettings as Record<string, unknown> | null);
 
     if (!credentialResolution.configured || !credentialResolution.credentials) {
       res.status(400).json({

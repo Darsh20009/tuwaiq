@@ -51,7 +51,7 @@ import path from "path";
 import fs from "fs";
 import { sendEmail, emailTemplates, setMailDb } from "./mail";
 import { generateCertificatePDF, generateInvoicePDF } from "./pdf";
-import { initiateRajhiPayment, resolveRajhiCredentials, verifyRajhiCallback } from "./rajhi";
+import { initiateRajhiPayment, resolveRajhiPaymentCredentials, verifyRajhiCallback } from "./rajhi";
 import { updateDonationStatus as confirmDonationStatus, validateDonationTarget } from "./modules/donations/donations.service";
 import { fireNotifyAdmins } from "./core/notifications";
 import {
@@ -826,7 +826,7 @@ export async function registerRoutes(
       const gateway = requestedGateway;
 
       // --- Al Rajhi (Neoleap SecurePayments gateway) ---
-      const credentialResolution = resolveRajhiCredentials(siteSettings as Record<string, unknown> | null);
+      const credentialResolution = resolveRajhiPaymentCredentials(siteSettings as Record<string, unknown> | null);
 
       if (!credentialResolution.configured || !credentialResolution.credentials) {
         await storage.updateDonationStatus(geideaRef, "failed");

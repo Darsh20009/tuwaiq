@@ -4,7 +4,6 @@ import { DonationModel } from "../../models/Donation.model";
 import {
   initiateRajhiPayment,
   inquireRajhiPayment,
-  resolveRajhiCredentials,
   resolveRajhiPaymentCredentials,
   RajhiTransportError,
   RajhiGatewayResponseError,
@@ -144,7 +143,7 @@ export async function initiateRajhi(params: {
 
 export async function handleRajhiCallback(body: any): Promise<string | false> {
   const siteSettings = await getSiteSettings();
-  const credentialResolution = resolveRajhiCredentials(siteSettings);
+  const credentialResolution = resolveRajhiPaymentCredentials(siteSettings);
   if (!credentialResolution.configured || !credentialResolution.credentials) return false;
   const { tranportalId, tranportalPassword, resourceKey } = credentialResolution.credentials;
 
