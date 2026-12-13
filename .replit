@@ -41,8 +41,8 @@ localPort = 23636
 externalPort = 3000
 
 [deployment]
-deploymentTarget = "autoscale"
-run = ["node", "./dist/index.cjs"]
+deploymentTarget = "vm"
+run = ["npm", "run", "start:replit"]
 build = ["npm", "run", "build"]
 
 [userenv]

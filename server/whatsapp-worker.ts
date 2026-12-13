@@ -1,7 +1,12 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import makeWASocket, { DisconnectReason, fetchLatestBaileysVersion, useMultiFileAuthState } from "@whiskeysockets/baileys";
+import makeWASocket, {
+  DisconnectReason,
+  fetchLatestBaileysVersion,
+  useMultiFileAuthState,
+  type AuthenticationState,
+} from "@whiskeysockets/baileys";
 import { connectToMongo, db } from "./db";
 import {
   enqueueWhatsAppMessage,
@@ -13,6 +18,7 @@ import {
   whatsappSettings,
   whatsappStatus,
 } from "./modules/whatsapp/whatsapp-store";
+import { createReplitWhatsAppAuthState } from "./modules/whatsapp/replit-auth-state";
 import { generateWhatsAppSupportReply, pickNextPersonaName } from "./modules/whatsapp/whatsapp-ai";
 import { getRiyadhDateParts, queueDailyWhatsAppReport } from "./modules/whatsapp/whatsapp-daily-report";
 import { isQiroxFallbackEnabled, sendWhatsAppViaQirox } from "./modules/whatsapp/qirox-client";
@@ -29,6 +35,7 @@ let reconnectAttempt = 0;
 let stopping = false;
 let sendingMessage = false;
 let processingAssistant = false;
+let clearAuthState = async () => fs.rm(authDir, { recursive: true, force: true });
 
 function unwrapMessageContent(raw: any): any {
   let content = raw;
@@ -236,9 +243,21 @@ async function startWhatsAppSocket(): Promise<void> {
   if (stopping || starting || socket) return starting || Promise.resolve();
 
   starting = (async () => {
-    await fs.mkdir(authDir, { recursive: true, mode: 0o700 });
-    await fs.chmod(authDir, 0o700).catch(() => {});
-    const { state, saveCreds } = await useMultiFileAuthState(authDir);
+    let state: AuthenticationState;
+    let saveCreds: () => Promise<void>;
+    if (process.env.WHATSAPP_AUTH_STORAGE_PROVIDER === "replit-app-storage") {
+      const authState = await createReplitWhatsAppAuthState();
+      state = authState.state;
+      saveCreds = authState.saveCreds;
+      clearAuthState = authState.clearAll;
+    } else {
+      await fs.mkdir(authDir, { recursive: true, mode: 0o700 });
+      await fs.chmod(authDir, 0o700).catch(() => {});
+      const authState = await useMultiFileAuthState(authDir);
+      state = authState.state;
+      saveCreds = authState.saveCreds;
+      clearAuthState = () => fs.rm(authDir, { recursive: true, force: true });
+    }
     const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: undefined }));
     await writeStatus({ connection: "connecting", qr: null, lastError: null, workerId });
 
@@ -252,7 +271,7 @@ async function startWhatsAppSocket(): Promise<void> {
 
     nextSocket.ev.on("creds.update", () => {
       void saveCreds().catch(() => {
-        void writeStatus({ lastError: "تعذر حفظ جلسة واتساب على القرص الدائم." });
+        void writeStatus({ lastError: "تعذر حفظ جلسة واتساب في التخزين الدائم." });
       });
     });
 
@@ -519,7 +538,7 @@ async function checkReconnectRequest() {
       try {
         await prevSocket?.logout?.("Admin requested a fresh QR pairing");
       } catch {}
-      await fs.rm(authDir, { recursive: true, force: true }).catch(() => {});
+      await clearAuthState();
     } else {
       try {
         prevSocket?.end?.(new Error("Reconnect requested by admin"));

@@ -1,7 +1,9 @@
 # جمعية طويق للخدمات الإنسانية — منصة متكاملة
 
 ## Running on Replit
-- Vercel multi-service deployment is configured separately in `vercel.json`; see `VERCEL.md` for routing, runtime bindings, required secrets, upload limits, and scheduler setup. The Replit run workflow is unchanged.
+- The workspace preview runs only the `Start application` workflow; it never starts a live WhatsApp worker. Current production stays on Vercel and Render until the Replit cutover is approved.
+- `.replit` prepares a Reserved VM deployment that runs the website/API and a supervised WhatsApp worker. The worker uses Replit App Storage for QR authentication state; publishing and domain/payment-callback changes remain separate cutover steps.
+- Vercel multi-service deployment remains configured in `vercel.json`; see `VERCEL.md` while it is the active production service.
 - Install dependencies using the existing `package-lock.json`.
 - Required Replit Secrets: `MONGODB_URI` and `SESSION_SECRET`. Use a dedicated development MongoDB database, not the live donations database: startup enables recurring-payment jobs and donation-status maintenance.
 - Run the existing **Start application** workflow (`npm run dev` equivalent). Express serves the API and Vite frontend together on `0.0.0.0:5000`; Vite already allows Replit preview hosts.
@@ -187,7 +189,7 @@ Integration file: `server/rajhi.ts`
 - Encrypts the provider request with AES-256-CBC and sends it server-to-server.
 - The gateway returns a `PaymentID`; the browser is redirected to its hosted payment page.
 - The gateway callback must contain encrypted `trandata`; plain success fields are not trusted.
-- Live Rajhi credentials belong only in Vercel Production. Non-production payment initiation is blocked unless `RAJHI_ENVIRONMENT=test` and a separate complete `RAJHI_TEST_*` credential set is configured; never copy live credentials into Replit.
+- Live Rajhi credentials belong only in the active production environment. Keep the current credentials on Vercel until the bank registers and verifies the Replit callback; do not copy them into Replit Shared, Development, or Preview. Rotate credentials exposed in chat, then add the rotated set to Replit Production only when the cutover is approved. Non-production payment initiation is blocked unless `RAJHI_ENVIRONMENT=test` and a separate complete `RAJHI_TEST_*` credential set is configured.
 
 Payment gateway credentials are private and must be stored only in protected
 environment settings or the authorized admin settings flow. Credentials that
@@ -196,14 +198,14 @@ the payment provider; removing them from the latest version does not erase Git
 history.
 
 For production, configure `RAJHI_TRANPORTAL_ID`, `RAJHI_TRANPORTAL_PASSWORD`,
-and `RAJHI_RESOURCE_KEY` together in Vercel. A complete environment set takes
+and `RAJHI_RESOURCE_KEY` together in the active production environment. A complete environment set takes
 priority over admin-database values; if any environment value is present but
 the set is incomplete, payment fails closed instead of mixing sources. Admin
 settings are a fallback only when no Rajhi environment values are configured.
 
-Production credential priority: complete Vercel environment set first; admin settings only when no Rajhi environment values are configured.
-Production callback URL: `https://tuwaiq.tuwaiqassociation.sa/api/donations/rajhi-callback`
-Set `APP_URL=https://tuwaiq.tuwaiqassociation.sa` and `BASE_URL` to the same host in production. Register the new callback with the payment provider before publishing the host redirect.
+Production credential priority: complete production environment set first; admin settings only when no Rajhi environment values are configured.
+Current production callback URL: `https://tuwaiq.tuwaiqassociation.sa/api/donations/rajhi-callback`. Keep it until the payment provider registers and verifies the Replit production callback.
+Set `APP_URL` and `BASE_URL` to the active production host. Register and verify the new callback with the payment provider before publishing the host redirect.
 
 Flow: POST /api/donations → buildRajhiPayment() → build redirect URL → frontend redirects donor →
 Al Rajhi gateway page → Neoleap POSTs to /api/donations/rajhi-callback → verifyRajhiCallback() → redirect /payment-result
@@ -251,14 +253,16 @@ server/
 - Legacy email endpoints remain for compatibility; the donor payment flow does not ask for or depend on email.
 - Confirmed donations send a WhatsApp receipt message to the required donor mobile number.
 
-## WhatsApp Baileys — Render Worker
+## WhatsApp Baileys — Production migration
 - Owner chose Baileys for customer phone-login codes, confirmed-donation receipts, and inbound support replies, with a global outbound queue spacing messages by at least two seconds.
-- Keep the public website/API on Vercel and run Baileys in a separate always-on Render Background Worker; Vercel Functions must not hold the WhatsApp socket.
-- Persist the Baileys auth state on a Render persistent disk and queue/conversation records in MongoDB. Never commit or log the auth state or QR.
-- If the Baileys QR session is disconnected while the Render worker is healthy, outbound queue jobs may use the Qirox fallback. Keep its production API key only in Render's private environment; development and tests must never send live messages.
+- Current production remains on the Vercel API and Render worker until the Replit cutover is approved. Do not run both production workers at once.
+- Replit's Reserved VM supervisor runs the web/API process and the separate worker process. The worker starts only when production messaging is enabled and MongoDB is configured.
+- Replit production stores Baileys authentication state in private App Storage. The Render disk remains the current session source until cutover; the Replit session will need a new QR pairing after the worker is moved.
+- Never commit or log authentication state or QR codes. The Replit workspace preview does not start the live worker, and tests must never send live messages.
+- If the Baileys QR session is disconnected while the worker is healthy, queued jobs may use the Qirox fallback. Rotate any Qirox key exposed in chat and keep the replacement in the active production environment only.
 - Pin each queued message to its first delivery provider. Do not switch to Qirox after an ambiguous Baileys send attempt; send it to review to prevent duplicates. Qirox retries reuse the same idempotency key.
 - Send only transactional OTP/receipt messages and replies to inbound conversations. Do not send unsolicited donor campaigns; require explicit consent and honor opt-out before adding marketing.
 - AI support must use approved public association information only, reveal no donor/payment data, and hand off uncertain requests to staff.
 - Baileys is unofficial and can disconnect or lead to number restrictions; do not promise production reliability. Never send live messages from development or tests.
-- Render worker environment: set the production `MONGODB_URI` and, only when enabling AI support, `OPENAI_API_KEY` in Render's private environment settings. Set `WHATSAPP_SEND_ENABLED=true` only in production Vercel/Render; never set it in Replit or tests. Do not copy production Mongo credentials into the Replit development environment.
-- See `WHATSAPP-RENDER.md` for deployment, QR pairing, and operational requirements.
+- Until cutover, keep production `MONGODB_URI` and WhatsApp credentials in the active Vercel/Render production environments. Configure Replit's production-scoped `MONGODB_URI`, `WHATSAPP_SEND_ENABLED`, and rotated service keys only after approval; never place production values in Shared, Development, or Preview.
+- See `WHATSAPP-RENDER.md` for the current Render deployment, QR pairing, and rollback procedures.

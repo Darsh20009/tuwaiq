@@ -60,6 +60,17 @@ async function buildAll() {
     external: externals,
     logLevel: "info",
   });
+
+  console.log("building WhatsApp worker...");
+  await esbuild({
+    entryPoints: ["server/whatsapp-worker.ts"],
+    platform: "node",
+    bundle: true,
+    format: "esm",
+    packages: "external",
+    outfile: "dist/whatsapp-worker.mjs",
+    logLevel: "info",
+  });
 }
 
 buildAll().catch((err) => {
