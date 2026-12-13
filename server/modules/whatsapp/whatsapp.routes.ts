@@ -60,9 +60,11 @@ function hasFreshWorkerHeartbeat(status: any, now = Date.now()) {
   return Number.isFinite(heartbeat) && heartbeat > 0 && now - heartbeat < 60_000;
 }
 
-async function workerIsReady() {
+async function workerCanDeliver() {
   const status = await whatsappStatus.findOne({ _id: "main" });
-  return status?.connection === "connected" && hasFreshWorkerHeartbeat(status);
+  return hasFreshWorkerHeartbeat(status) && (
+    status?.connection === "connected" || status?.qiroxFallbackAvailable === true
+  );
 }
 
 function maskPhone(value?: string | null) {
@@ -91,7 +93,7 @@ export function registerWhatsAppRoutes(app: Express, requireRole: (...roles: str
     if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32) {
       return res.status(503).json({ message: "خدمة رمز الدخول غير مهيأة." });
     }
-    if (!(await workerIsReady())) {
+    if (!(await workerCanDeliver())) {
       return res.status(503).json({ message: "واتساب غير متصل حاليًا. حاول لاحقًا." });
     }
 
@@ -263,6 +265,8 @@ export function registerWhatsAppRoutes(app: Express, requireRole: (...roles: str
       workerHeartbeatAt: status?.workerHeartbeatAt || null,
       assistantEnabled: settings?.assistantEnabled === true,
       aiConfigured: status?.aiConfigured === true,
+      qiroxFallbackAvailable: workerOnline && status?.qiroxFallbackAvailable === true,
+      lastOutboundProvider: workerOnline ? status?.lastOutboundProvider || null : null,
       dailyReportPhone: settings?.dailyReportPhone || DEFAULT_DAILY_REPORT_PHONE,
       lastDailyReportDate: settings?.lastDailyReportDate || null,
       queue: { waiting: queued, failed, needsReview: review },
@@ -390,7 +394,7 @@ export function registerWhatsAppRoutes(app: Express, requireRole: (...roles: str
   });
 
   app.post("/api/admin/whatsapp/daily-report/send", productionEnabled, adminOnly, async (_req, res) => {
-    if (!(await workerIsReady())) {
+    if (!(await workerCanDeliver())) {
       return res.status(503).json({ message: "عامل واتساب غير متصل حاليًا." });
     }
     const result = await queueDailyWhatsAppReport({ manual: true });

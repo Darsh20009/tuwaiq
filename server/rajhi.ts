@@ -118,6 +118,16 @@ export function getRajhiGatewayEndpoints(environment = process.env.RAJHI_ENVIRON
   };
 }
 
+export class RajhiTransportError extends Error {
+  readonly transportCode: string;
+
+  constructor(transportCode: string) {
+    super("Rajhi payment request did not receive a complete response");
+    this.name = "RajhiTransportError";
+    this.transportCode = transportCode;
+  }
+}
+
 const AES_IV = "PGKEYENCDECIVSPC";
 
 // ─── AES helpers ─────────────────────────────────────────────────────────────
@@ -422,16 +432,28 @@ export async function initiateRajhiPayment(params: {
     responseURL: params.approvalUrl,
   }]);
 
-  const response = await fetch(endpoints.hostedUrl, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Accept": "application/json",
-    },
-    body: requestBody,
-  });
-
-  const responseText = await response.text();
+  let response: Response;
+  let responseText: string;
+  try {
+    response = await fetch(endpoints.hostedUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+      },
+      body: requestBody,
+      signal: AbortSignal.timeout(20_000),
+    });
+    responseText = await response.text();
+  } catch (error: any) {
+    const transportCode = String(
+      error?.cause?.code ||
+      error?.code ||
+      (error?.name === "TimeoutError" || error?.name === "AbortError" ? "ETIMEDOUT" : "NETWORK_ERROR"),
+    );
+    console.error("[Rajhi] Payment initiation transport failure", { transportCode });
+    throw new RajhiTransportError(transportCode);
+  }
   if (response.status !== 200) {
     console.error("[Rajhi] Gateway HTTP error:", response.status);
   }

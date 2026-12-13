@@ -22,3 +22,6 @@ The public site and API stay on Vercel. Baileys must run as a separate, always-o
 - Baileys is unofficial. WhatsApp may log the number out or restrict it; keep a staffed support path and do not promise continuous availability.
 - Do not remove the Render disk while the number is linked. If the session is logged out, reconnect by scanning a new QR.
 - Do not send unsolicited marketing messages through this worker. Use explicit consent and honor opt-outs for any future campaign system.
+- When the Baileys QR session is disconnected but the Render worker is healthy, outbound queue jobs can use Qirox as a fallback. Configure a **production** Qirox project key as `QIROX_WHATSAPP_API_KEY` in the Render worker's private environment settings; `QIROX_WHATSAPP_PROJECT_ID` is supplied by `render.yaml`.
+- Qirox sends use the same two-second queue spacing and an idempotency key derived from the outbox deduplication key. The worker does not switch providers after an ambiguous Baileys send attempt; those jobs require review to avoid duplicate messages.
+- A Qirox development key is not for production. Rotate any key pasted into chat, then add the replacement production key directly in Render. Never commit or paste the key into source files.

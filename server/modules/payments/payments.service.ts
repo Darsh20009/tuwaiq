@@ -5,14 +5,27 @@ import {
   initiateRajhiPayment,
   inquireRajhiPayment,
   resolveRajhiCredentials,
+  RajhiTransportError,
   verifyRajhiCallback,
 } from "../../rajhi";
 import { updateDonationStatus, createDonation, getDonationById } from "../donations/donations.service";
 import { sendEmail } from "../../mail";
-import { ValidationError } from "../../core/errors";
+import { AppError, ValidationError } from "../../core/errors";
 import { db } from "../../db";
 import { fireNotifyAdmins } from "../../core/notifications";
 import { getPublicBaseUrl } from "../../core/publicUrl";
+
+export class RajhiInitiationUnknownError extends AppError {
+  readonly code = "RAJHI_RESULT_UNKNOWN";
+
+  constructor(readonly donationId: string) {
+    super(
+      "لم يصلنا رد مؤكد من بوابة الدفع. لا تعاود الدفع الآن؛ استخدم رقم المتابعة للتحقق من حالة الطلب.",
+      503,
+    );
+    this.name = "RajhiInitiationUnknownError";
+  }
+}
 
 async function getSiteSettings(): Promise<Record<string, any>> {
   try {
@@ -64,15 +77,23 @@ export async function initiateRajhi(params: {
   console.log("[Rajhi] Callback URL:", callbackUrl);
 
   // Server-to-server JSON API call → get PaymentID → return browser redirect URL
-  const result = await initiateRajhiPayment({
-    tranportalId,
-    tranportalPassword,
-    resourceKey,
-    amountSAR: params.amount,
-    orderId: donationId,
-    approvalUrl: callbackUrl,
-    errorUrl: callbackUrl,
-  });
+  let result;
+  try {
+    result = await initiateRajhiPayment({
+      tranportalId,
+      tranportalPassword,
+      resourceKey,
+      amountSAR: params.amount,
+      orderId: donationId,
+      approvalUrl: callbackUrl,
+      errorUrl: callbackUrl,
+    });
+  } catch (error) {
+    if (error instanceof RajhiTransportError) {
+      throw new RajhiInitiationUnknownError(donationId);
+    }
+    throw error;
+  }
 
   await DonationModel.findByIdAndUpdate(donation._id, {
     rajhiRef: result.paymentId,

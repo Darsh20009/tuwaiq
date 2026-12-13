@@ -19,6 +19,7 @@ import {
   getRajhiGatewayEndpoints,
   initiateRajhiPayment,
   inquireRajhiPayment,
+  RajhiTransportError,
   resolveRajhiCredentials,
   verifyRajhiCallback,
 } from "../server/rajhi";
@@ -356,6 +357,40 @@ test("Rajhi payment initiation redirects through the provider without a live req
     globalThis.fetch = originalFetch;
     if (originalEnvironment === undefined) delete process.env.RAJHI_ENVIRONMENT;
     else process.env.RAJHI_ENVIRONMENT = originalEnvironment;
+  }
+});
+
+test("Rajhi transport failures are reported safely without retrying payment", async () => {
+  const originalFetch = globalThis.fetch;
+  let attempts = 0;
+  globalThis.fetch = (async () => {
+    attempts++;
+    const error = new TypeError("fetch failed");
+    (error as any).cause = { code: "ECONNRESET" };
+    throw error;
+  }) as typeof fetch;
+
+  try {
+    await assert.rejects(
+      () => initiateRajhiPayment({
+        tranportalId: "test-portal-id",
+        tranportalPassword: "test-only-password",
+        resourceKey: "12345678901234567890123456789012",
+        amountSAR: 12,
+        orderId: "test-order-id",
+        approvalUrl: "https://tuwaiq.tuwaiqassociation.sa/api/donations/rajhi-callback",
+        errorUrl: "https://tuwaiq.tuwaiqassociation.sa/api/donations/rajhi-callback",
+      }),
+      (error: any) => {
+        assert.ok(error instanceof RajhiTransportError);
+        assert.equal(error.transportCode, "ECONNRESET");
+        assert.doesNotMatch(error.message, /test-only-password|1234567890/);
+        return true;
+      },
+    );
+    assert.equal(attempts, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
   }
 });
 

@@ -61,8 +61,13 @@ export function useDonations() {
     },
     onError: (error: any) => {
       const isDisabled = error?.code === "METHOD_DISABLED";
+      const isGatewayUnconfirmed = error?.code === "RAJHI_RESULT_UNKNOWN";
       toast({
-        title: isDisabled ? "طريقة الدفع غير متاحة" : "خطأ",
+        title: isDisabled
+          ? "طريقة الدفع غير متاحة"
+          : isGatewayUnconfirmed
+            ? "نتيجة الدفع غير مؤكدة"
+            : "تعذر إتمام التبرع",
         description: error?.hint || (error as Error).message,
         variant: "destructive",
       });

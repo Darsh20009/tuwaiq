@@ -253,6 +253,8 @@ server/
 - Owner chose Baileys for customer phone-login codes, confirmed-donation receipts, and inbound support replies, with a global outbound queue spacing messages by at least two seconds.
 - Keep the public website/API on Vercel and run Baileys in a separate always-on Render Background Worker; Vercel Functions must not hold the WhatsApp socket.
 - Persist the Baileys auth state on a Render persistent disk and queue/conversation records in MongoDB. Never commit or log the auth state or QR.
+- If the Baileys QR session is disconnected while the Render worker is healthy, outbound queue jobs may use the Qirox fallback. Keep its production API key only in Render's private environment; development and tests must never send live messages.
+- Pin each queued message to its first delivery provider. Do not switch to Qirox after an ambiguous Baileys send attempt; send it to review to prevent duplicates. Qirox retries reuse the same idempotency key.
 - Send only transactional OTP/receipt messages and replies to inbound conversations. Do not send unsolicited donor campaigns; require explicit consent and honor opt-out before adding marketing.
 - AI support must use approved public association information only, reveal no donor/payment data, and hand off uncertain requests to staff.
 - Baileys is unofficial and can disconnect or lead to number restrictions; do not promise production reliability. Never send live messages from development or tests.

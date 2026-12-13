@@ -1,6 +1,10 @@
 import { Request, Response } from "express";
 import * as donationsService from "./donations.service";
-import { initiateRajhi, initiateBankTransfer } from "../payments/payments.service";
+import {
+  initiateRajhi,
+  initiateBankTransfer,
+  RajhiInitiationUnknownError,
+} from "../payments/payments.service";
 import { handleError } from "../../core/errors";
 import { db } from "../../db";
 import {
@@ -82,6 +86,15 @@ export async function createDonation(req: Request, res: Response): Promise<void>
 
     res.status(201).json({ success: true, donation });
   } catch (err: any) {
+    if (err instanceof RajhiInitiationUnknownError) {
+      res.status(503).json({
+        success: false,
+        code: err.code,
+        message: `${err.message} رقم المتابعة: ${err.donationId}`,
+        donationId: err.donationId,
+      });
+      return;
+    }
     const msg: string = err?.message || "";
     if (msg.startsWith("GATEWAY_ERROR:")) {
       const detail = msg.replace("GATEWAY_ERROR:", "").trim();

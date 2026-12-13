@@ -2,6 +2,7 @@ import { db } from "../../db";
 
 export type WhatsAppJobKind = "otp" | "receipt" | "support" | "manual";
 export type WhatsAppJobStatus = "queued" | "processing" | "sent" | "failed" | "needs_review";
+export type WhatsAppDeliveryProvider = "baileys" | "qirox";
 
 export type WhatsAppOutboundJob = {
   phone: string;
@@ -17,6 +18,7 @@ export type WhatsAppOutboundJob = {
   lockedUntil?: Date;
   sentAt?: Date;
   providerMessageId?: string;
+  deliveryProvider?: WhatsAppDeliveryProvider;
   lastError?: string;
   metadata?: Record<string, unknown>;
 };

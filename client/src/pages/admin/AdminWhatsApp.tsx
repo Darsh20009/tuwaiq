@@ -26,6 +26,8 @@ type WhatsAppStatus = {
   workerHeartbeatAt?: string | null;
   assistantEnabled: boolean;
   aiConfigured: boolean;
+  qiroxFallbackAvailable?: boolean;
+  lastOutboundProvider?: "baileys" | "qirox" | null;
   dailyReportPhone?: string;
   lastDailyReportDate?: string | null;
   queue: { waiting: number; failed: number; needsReview: number };
@@ -298,6 +300,11 @@ export default function AdminWhatsApp() {
               </div>
             )}
             {status?.lastError && <p className="mt-3 rounded-lg bg-red-50 p-3 text-xs text-red-700">{status.lastError}</p>}
+            <div className={`mt-3 rounded-lg p-3 text-xs ${status?.qiroxFallbackAvailable ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"}`}>
+              {status?.qiroxFallbackAvailable
+                ? `الإرسال الاحتياطي إلى Qirox جاهز عند انقطاع QR${status.lastOutboundProvider ? ` · آخر إرسال: ${status.lastOutboundProvider === "qirox" ? "Qirox" : "واتساب المرتبط"}` : ""}.`
+                : "الإرسال الاحتياطي إلى Qirox غير مهيأ على عامل Render."}
+            </div>
             <div className="mt-4 grid grid-cols-3 gap-2 text-center text-xs">
               <div className="rounded-lg bg-slate-50 p-2"><b className="block text-base">{status?.queue.waiting ?? "—"}</b>في الطابور</div>
               <div className="rounded-lg bg-slate-50 p-2"><b className="block text-base">{status?.queue.failed ?? "—"}</b>فشل الإرسال</div>

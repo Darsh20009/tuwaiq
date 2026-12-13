@@ -19,5 +19,9 @@ services:
         sync: false
       - key: WHATSAPP_AUTH_DIR
         value: /var/data/whatsapp-auth
+      - key: QIROX_WHATSAPP_PROJECT_ID
+        value: 6b1e7e31508a6184c9aeeff1
+      - key: QIROX_WHATSAPP_API_KEY
+        sync: false
       - key: OPENAI_API_KEY
         sync: false

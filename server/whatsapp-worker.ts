@@ -15,6 +15,7 @@ import {
 } from "./modules/whatsapp/whatsapp-store";
 import { generateWhatsAppSupportReply, pickNextPersonaName } from "./modules/whatsapp/whatsapp-ai";
 import { getRiyadhDateParts, queueDailyWhatsAppReport } from "./modules/whatsapp/whatsapp-daily-report";
+import { isQiroxFallbackEnabled, sendWhatsAppViaQirox } from "./modules/whatsapp/qirox-client";
 
 const workerId = randomUUID();
 const authDir = path.resolve(process.env.WHATSAPP_AUTH_DIR || ".data/whatsapp-auth");
@@ -357,6 +358,7 @@ async function recordOutbound(job: any, providerMessageId: string) {
   await whatsappMessages.insertOne({
     conversationId: job.phone,
     providerMessageId: providerMessageId ? `out:${providerMessageId}` : `out:${job.dedupeKey}`,
+    provider: job.deliveryProvider || "baileys",
     direction: "outbound",
     fromMe: true,
     text: loggedText,
@@ -377,7 +379,8 @@ async function recordOutbound(job: any, providerMessageId: string) {
 }
 
 async function sendNextQueuedMessage() {
-  if (sendingMessage || !connected || !socket) return;
+  const qiroxAvailable = isQiroxFallbackEnabled();
+  if (sendingMessage || (!connected && !qiroxAvailable)) return;
   sendingMessage = true;
   try {
     const status = await whatsappStatus.findOne({ _id: "main" });
@@ -399,39 +402,93 @@ async function sendNextQueuedMessage() {
     const job = result?.value ?? result;
     if (!job?._id) return;
 
-    try {
-      const attemptAt = new Date();
-      await writeStatus({ lastMessageAttemptAt: attemptAt, workerId });
-      const targetJid = typeof job.metadata?.replyJid === "string" && job.metadata.replyJid.includes("@")
-        ? job.metadata.replyJid
-        : `${job.phone}@s.whatsapp.net`;
-      const sent = await socket.sendMessage(targetJid, { text: job.text, linkPreview: null });
-      const providerMessageId = String(sent?.key?.id || "");
-      const sentAt = new Date();
-      await whatsappJobs.updateOne(
-        { _id: job._id, workerId, status: "processing" },
-        {
-          $set: { status: "sent", sentAt, providerMessageId },
-          $unset: { lockedUntil: "", lastError: "", ...(job.kind === "otp" ? { text: "" } : {}) },
-        },
-      );
-      await writeStatus({ lastSentAt: sentAt, lastMessageAttemptAt: sentAt, workerId });
-      await recordOutbound(job, providerMessageId);
-    } catch (error: any) {
-      const attempts = Number(job.attempts || 1);
-      const canRetry = attempts < Number(job.maxAttempts || 3);
+    const provider = job.deliveryProvider || (connected && socket ? "baileys" : "qirox");
+    if (provider === "qirox" && !qiroxAvailable) {
       await whatsappJobs.updateOne(
         { _id: job._id, workerId, status: "processing" },
         {
           $set: {
-            status: canRetry ? "queued" : "failed",
-            nextAttemptAt: new Date(Date.now() + Math.min(60_000, 2_000 * 2 ** attempts)),
-            lastError: "تعذر إرسال الرسالة عبر واتساب.",
+            status: "needs_review",
+            lastError: "تعذر الإرسال؛ لا يوجد بديل واتساب مهيأ.",
           },
           $unset: { lockedUntil: "", workerId: "" },
         },
       );
-      console.error("[WhatsApp Worker] Message send failed:", error?.message || "unknown error");
+      return;
+    }
+    if (provider === "baileys" && (!connected || !socket)) {
+      await whatsappJobs.updateOne(
+        { _id: job._id, workerId, status: "processing" },
+        {
+          $set: {
+            status: "needs_review",
+            lastError: "انقطع اتصال واتساب بعد محاولة سابقة؛ راجع حالة الرسالة قبل استخدام البديل.",
+          },
+          $unset: { lockedUntil: "", workerId: "" },
+        },
+      );
+      return;
+    }
+
+    if (!job.deliveryProvider) {
+      await whatsappJobs.updateOne(
+        { _id: job._id, workerId, status: "processing" },
+        { $set: { deliveryProvider: provider } },
+      );
+      job.deliveryProvider = provider;
+    }
+
+    let providerAccepted = false;
+    try {
+      const attemptAt = new Date();
+      await writeStatus({ lastMessageAttemptAt: attemptAt, workerId });
+      let providerMessageId = "";
+      if (provider === "baileys") {
+        const targetJid = typeof job.metadata?.replyJid === "string" && job.metadata.replyJid.includes("@")
+          ? job.metadata.replyJid
+          : `${job.phone}@s.whatsapp.net`;
+        const sent = await socket.sendMessage(targetJid, { text: job.text, linkPreview: null });
+        providerMessageId = String(sent?.key?.id || "");
+      } else {
+        const sent = await sendWhatsAppViaQirox(job);
+        providerMessageId = sent.providerMessageId;
+      }
+      providerAccepted = true;
+      const sentAt = new Date();
+      await whatsappJobs.updateOne(
+        { _id: job._id, workerId, status: "processing" },
+        {
+          $set: { status: "sent", sentAt, providerMessageId, deliveryProvider: provider },
+          $unset: { lockedUntil: "", lastError: "", ...(job.kind === "otp" ? { text: "" } : {}) },
+        },
+      );
+      await writeStatus({
+        lastSentAt: sentAt,
+        lastMessageAttemptAt: sentAt,
+        lastOutboundProvider: provider,
+        workerId,
+      });
+      await recordOutbound(job, providerMessageId);
+    } catch (error: any) {
+      const attempts = Number(job.attempts || 1);
+      const ambiguousBaileysFailure = provider === "baileys" && (providerAccepted || !connected || !socket);
+      const canRetry = provider === "qirox" && attempts < Number(job.maxAttempts || 3);
+      await whatsappJobs.updateOne(
+        { _id: job._id, workerId, status: "processing" },
+        {
+          $set: {
+            status: ambiguousBaileysFailure ? "needs_review" : canRetry ? "queued" : "failed",
+            nextAttemptAt: new Date(Date.now() + Math.min(60_000, 2_000 * 2 ** attempts)),
+            lastError: ambiguousBaileysFailure
+              ? "تعذر تأكيد استلام واتساب للرسالة؛ راجعها قبل إعادة الإرسال."
+              : provider === "qirox"
+                ? "تعذر الإرسال عبر بديل واتساب Qirox."
+                : "تعذر إرسال الرسالة عبر واتساب.",
+          },
+          $unset: { lockedUntil: "", workerId: "" },
+        },
+      );
+      console.error(`[WhatsApp Worker] ${provider} send failed:`, error?.message || "unknown error");
     }
   } finally {
     sendingMessage = false;
@@ -531,6 +588,7 @@ async function main() {
     workerId,
     workerHeartbeatAt: new Date(),
     aiConfigured: Boolean(process.env.OPENAI_API_KEY),
+    qiroxFallbackAvailable: isQiroxFallbackEnabled(),
   });
   await startWhatsAppSocket();
 
@@ -544,6 +602,7 @@ async function main() {
           workerHeartbeatAt: new Date(),
           workerId,
           aiConfigured: Boolean(process.env.OPENAI_API_KEY),
+          qiroxFallbackAvailable: isQiroxFallbackEnabled(),
         });
       }
     }).catch((error) => {
