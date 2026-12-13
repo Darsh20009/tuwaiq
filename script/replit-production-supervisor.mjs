@@ -48,6 +48,7 @@ function scheduleWorkerRestart() {
 
 function startWorker() {
   if (shuttingDown || workerProcess) return;
+  const startedAt = Date.now();
   const env = {
     ...childEnv,
     WHATSAPP_AUTH_STORAGE_PROVIDER: "replit-app-storage",
@@ -65,6 +66,7 @@ function startWorker() {
     if (workerProcess !== child) return;
     workerProcess = null;
     if (shuttingDown) return;
+    if (Date.now() - startedAt > 60_000) workerRestartAttempt = 0;
     console.error(
       `[Replit Supervisor] WhatsApp worker exited (${signal || `code ${code ?? "unknown"}`}).`,
     );

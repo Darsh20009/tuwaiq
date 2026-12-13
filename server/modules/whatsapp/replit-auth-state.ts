@@ -173,7 +173,10 @@ export async function createReplitWhatsAppAuthState(
           for (const [id, value] of Object.entries(values)) {
             const objectName = objectNameForKey(type, id);
             if (value === null) {
-              await removeObject(objectName);
+              await serializeObjectOperation(objectName, async () => {
+                await deleteObject(objectName);
+                keyCache.set(objectName, MISSING);
+              });
             } else {
               await serializeObjectOperation(objectName, async () => {
                 await uploadJson(objectName, value);
