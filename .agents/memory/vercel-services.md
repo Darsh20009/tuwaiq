@@ -15,11 +15,11 @@ Use an external scheduler for this app's Vercel payment-maintenance endpoints.
 
 **How to apply:** Keep Vercel's top-level cron configuration absent unless the scheduling decision is changed. Preserve the authenticated job endpoints and document the external scheduler's required frequencies and secret header.
 
-Keep this site's public URLs on `https://www.tuwaiqassociation.sa`; Vercel sends the apex hostname to `www`, so Express and every OAuth/payment callback must use the same canonical host.
+Keep this site's canonical public URL on `https://tuwaiq.tuwaiqassociation.sa`; the user selected this HTTPS subdomain as the primary domain.
 
-**Why:** The live Vercel redirect and the server's prior canonical redirect pointed in opposite directions, trapping all pages and APIs in a host redirect loop.
+**Why:** The user selected the subdomain for the domain/SEO migration, and it currently resolves over HTTPS. The old apex and `www` hosts still serve the existing site and must converge on the selected subdomain.
 
-**How to apply:** Use the `www` origin for `APP_URL`, `BASE_URL`, Google/Apple callback registrations, and payment callbacks; ensure the server never redirects `www` back to the apex.
+**How to apply:** Use the subdomain for `APP_URL`, `BASE_URL`, Google/Apple callback registrations, and payment callbacks. Update provider callback registrations before publishing redirects, then test login and payment callbacks to avoid breaking existing integrations.
 
 Keep dependency download URLs portable when publishing outside Replit.
 

@@ -34,7 +34,7 @@ environment. Replit Secrets are not automatically copied to Vercel.
 | `MONGODB_URI` | Existing MongoDB connection; use a dedicated development database for Preview deployments. |
 | `SESSION_SECRET` | Strong session signing secret, at least 32 characters. |
 | `JWT_SECRET` | Required for the existing token-based authentication and privileged recurring-donation processing endpoint. |
-| `APP_URL`, `BASE_URL` | Canonical public domain for links, SEO and callbacks: `https://www.tuwaiqassociation.sa`. The apex redirects to `www`. |
+| `APP_URL`, `BASE_URL` | Canonical public domain for links, SEO and callbacks: `https://tuwaiq.tuwaiqassociation.sa`. The apex and `www` alias redirect to this subdomain. |
 | `WHATSAPP_SEND_ENABLED` | Set to `true` in Production only after the Render WhatsApp worker is deployed and uses the same production MongoDB. Required for WhatsApp OTP and the admin QR page; keep unset in Preview and development. |
 | `RAJHI_ENVIRONMENT` | Optional gateway environment: `live` (default) or `test`. Use `test` only with the bank's test credentials and a reachable, non-production callback deployment. |
 | `RAJHI_TRANPORTAL_ID`, `RAJHI_TRANPORTAL_PASSWORD`, `RAJHI_RESOURCE_KEY` | Complete Al Rajhi credential set for the selected environment. In Vercel, this set takes priority over values saved in admin settings. |
@@ -43,10 +43,13 @@ environment. Replit Secrets are not automatically copied to Vercel.
 
 Configure the app's existing email transport, OAuth, payment gateway and Web
 Push credentials only for the services you intend to use. Keep them in Vercel's
-secret environment settings, not source code. Register
-`https://www.tuwaiqassociation.sa/api/auth/google/callback` with Google and
-`https://www.tuwaiqassociation.sa/api/auth/apple/callback` with Apple. Use the
-same canonical host for `BASE_URL` and `APP_URL`. MongoDB must allow connections
+secret environment settings, not source code. Before publishing the domain
+change, register `https://tuwaiq.tuwaiqassociation.sa/api/auth/google/callback`
+with Google and `https://tuwaiq.tuwaiqassociation.sa/api/auth/apple/callback`
+with Apple, and update the payment provider callback to
+`https://tuwaiq.tuwaiqassociation.sa/api/donations/rajhi-callback`. Use the
+same canonical host for `BASE_URL` and `APP_URL`. Test login callbacks and the
+payment provider's test mode before switching production traffic. MongoDB must allow connections
 from the Vercel environment. Payment providers may require approved outbound IPs.
 
 ## Preserving visual-editor changes
@@ -69,7 +72,7 @@ Action 8 inquiries use
 
 Do not use live gateway/email credentials to test Preview deployments. The
 Replit development preview is private and must not be used for a real payment
-or as a bank callback URL. Use the canonical `www` host for production
+or as a bank callback URL. Use the canonical subdomain for production
 callbacks; for a test deployment, use a publicly reachable callback on that
 test deployment and keep it separate from the production database.
 

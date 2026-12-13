@@ -16,7 +16,7 @@ Disallow: /simulation-payment
 Disallow: /setup-password
 Disallow: /donate/success
 
-Sitemap: https://tuwaiqassociation.sa/sitemap.xml
+Sitemap: https://tuwaiq.tuwaiqassociation.sa/sitemap.xml
 
 User-agent: Googlebot
 Crawl-delay: 1

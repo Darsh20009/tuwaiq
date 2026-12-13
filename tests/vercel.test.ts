@@ -82,7 +82,7 @@ async function withServer(app: express.Express, run: (url: string) => Promise<vo
   }
 }
 
-test("canonical www redirects do not create an apex/www loop", async () => {
+test("canonical subdomain redirects do not create a hostname loop", async () => {
   const oldNodeEnv = process.env.NODE_ENV;
   process.env.NODE_ENV = "production";
   try {
@@ -97,13 +97,17 @@ test("canonical www redirects do not create an apex/www loop", async () => {
       return { redirect, continued };
     };
 
-    assert.deepEqual(check("www.tuwaiqassociation.sa", "https"), { redirect: undefined, continued: true });
+    assert.deepEqual(check("tuwaiq.tuwaiqassociation.sa", "https"), { redirect: undefined, continued: true });
     assert.deepEqual(check("tuwaiqassociation.sa", "https"), {
-      redirect: { status: 301, location: "https://www.tuwaiqassociation.sa/api/health?check=1" },
+      redirect: { status: 308, location: "https://tuwaiq.tuwaiqassociation.sa/api/health?check=1" },
       continued: false,
     });
-    assert.deepEqual(check("www.tuwaiqassociation.sa", "http"), {
-      redirect: { status: 301, location: "https://www.tuwaiqassociation.sa/api/health?check=1" },
+    assert.deepEqual(check("www.tuwaiqassociation.sa", "https"), {
+      redirect: { status: 308, location: "https://tuwaiq.tuwaiqassociation.sa/api/health?check=1" },
+      continued: false,
+    });
+    assert.deepEqual(check("tuwaiq.tuwaiqassociation.sa", "http"), {
+      redirect: { status: 308, location: "https://tuwaiq.tuwaiqassociation.sa/api/health?check=1" },
       continued: false,
     });
   } finally {
@@ -115,7 +119,11 @@ test("canonical www redirects do not create an apex/www loop", async () => {
 test("public base URLs and settings keep canonical hosts and private fields", () => {
   assert.equal(
     getPublicBaseUrl("https://tuwaiqassociation.sa/nested?secret=no"),
-    "https://www.tuwaiqassociation.sa",
+    "https://tuwaiq.tuwaiqassociation.sa",
+  );
+  assert.equal(
+    getPublicBaseUrl("https://www.tuwaiqassociation.sa/path"),
+    "https://tuwaiq.tuwaiqassociation.sa",
   );
   assert.equal(
     getPublicBaseUrl("https://preview.example.test/path"),
@@ -139,6 +147,17 @@ test("public base URLs and settings keep canonical hosts and private fields", ()
     facebookPixelId: "public-pixel-id",
   });
   assert.equal(JSON.stringify(publicSettings).includes("must-not-leak"), false);
+});
+
+test("static SEO metadata and robots point to the canonical subdomain", async () => {
+  const html = await readFile(new URL("../client/index.html", import.meta.url), "utf8");
+  const robots = await readFile(new URL("../client/public/robots.txt", import.meta.url), "utf8");
+
+  assert.match(html, /<link rel="canonical" href="https:\/\/tuwaiq\.tuwaiqassociation\.sa\/"/);
+  assert.match(html, /https:\/\/tuwaiq\.tuwaiqassociation\.sa\/#organization/);
+  assert.doesNotMatch(html, /https:\/\/(?:www\.)?tuwaiqassociation\.sa/);
+  assert.match(robots, /Sitemap: https:\/\/tuwaiq\.tuwaiqassociation\.sa\/sitemap\.xml/);
+  assert.doesNotMatch(robots, /Sitemap: https:\/\/(?:www\.)?tuwaiqassociation\.sa/);
 });
 
 test("repeated donation status updates use a single atomic status transition", async () => {
@@ -286,8 +305,8 @@ test("Rajhi action 8 inquiry posts to the live tranportal endpoint without expos
       tranportalPassword: "test-only-password",
       resourceKey: "12345678901234567890123456789012",
       orderId: "test-order-id",
-      errorUrl: "https://www.tuwaiqassociation.sa/api/donations/rajhi-callback",
-      responseUrl: "https://www.tuwaiqassociation.sa/api/donations/rajhi-callback",
+      errorUrl: "https://tuwaiq.tuwaiqassociation.sa/api/donations/rajhi-callback",
+      responseUrl: "https://tuwaiq.tuwaiqassociation.sa/api/donations/rajhi-callback",
     });
 
     assert.equal(capturedRequest?.url, "https://digitalpayments.alrajhibank.com.sa/pg/payment/tranportal.htm");
@@ -327,8 +346,8 @@ test("Rajhi payment initiation redirects through the provider without a live req
       resourceKey: "12345678901234567890123456789012",
       amountSAR: 12,
       orderId: "test-order-id",
-      approvalUrl: "https://tuwaiqassociation.sa/api/donations/rajhi-callback",
-      errorUrl: "https://tuwaiqassociation.sa/api/donations/rajhi-callback",
+      approvalUrl: "https://tuwaiq.tuwaiqassociation.sa/api/donations/rajhi-callback",
+      errorUrl: "https://tuwaiq.tuwaiqassociation.sa/api/donations/rajhi-callback",
     });
     assert.equal(payment.redirectUrl, "https://digitalpayments.alrajhibank.com.sa/pg/paymentpage.htm?PaymentID=test-payment-id");
     assert.equal(capturedRequest?.url, "https://digitalpayments.alrajhibank.com.sa/pg/payment/hosted.htm?param=paymentInit");

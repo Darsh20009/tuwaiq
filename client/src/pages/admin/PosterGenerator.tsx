@@ -277,7 +277,7 @@ export default function PosterGenerator() {
     social: "tuwaiq_2o3o",
     regNo: "1000820300",
     license: "6573",
-    website: "tuwaiqassociation.sa",
+    website: "tuwaiq.tuwaiqassociation.sa",
   });
   useEffect(() => {
     setConfig(previous => ({ ...previous, phone: contact.phone }));

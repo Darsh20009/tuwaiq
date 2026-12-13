@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { db } from "./db";
+import { getPublicBaseUrl } from "./core/publicUrl";
 
 /**
  * Conversions API (CAPI) — Server-Side Tracking
@@ -94,6 +95,8 @@ export async function sendPurchaseCAPIEvents(event: CAPIPurchaseEvent): Promise<
   await Promise.allSettled(tasks);
 }
 
+const PAYMENT_RESULT_URL = `${getPublicBaseUrl()}/payment-result`;
+
 async function sendFacebookCAPI(
   pixelId: string,
   accessToken: string,
@@ -110,7 +113,7 @@ async function sendFacebookCAPI(
         event_time: Math.floor(Date.now() / 1000),
         event_id: event.eventId,
         action_source: "website",
-        event_source_url: "https://tuwaiqassociation.sa/payment-result",
+        event_source_url: PAYMENT_RESULT_URL,
         user_data: userData,
         custom_data: {
           value: event.amount,
@@ -151,7 +154,7 @@ async function sendSnapchatCAPI(
       {
         event_name: "PURCHASE",
         event_time: Math.floor(Date.now() / 1000),
-        event_source_url: "https://tuwaiqassociation.sa/payment-result",
+        event_source_url: PAYMENT_RESULT_URL,
         client_dedup_id: event.eventId,
         user_data: userHashes,
         custom_data: {
@@ -197,7 +200,7 @@ async function sendTikTokCAPI(
     timestamp: new Date().toISOString(),
     context: {
       ad: {},
-      page: { url: "https://tuwaiqassociation.sa/payment-result" },
+      page: { url: PAYMENT_RESULT_URL },
       user: userHashes,
     },
     properties: {

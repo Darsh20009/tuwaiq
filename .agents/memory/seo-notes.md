@@ -9,6 +9,10 @@ description: How server/seo.ts static/dynamic lookup is structured; pre-existing
 
 **Routes covered:** `/service/umrah`, `/service/hajj`, `/service/orphan`, `/service/families`, `/service/water` — all added to STATIC_SEO.
 
-**AEO FAQ entries added:** 6 new Q&A entries covering "أشهر جمعية"، "كفالة عمرة"، "زكاة"، "السويدي"، "إيبان".
+**Rule:** Keep Arabic SEO content factual and useful; do not add unsupported rank claims or repetitive keyword lists.
+
+**Why:** Search snippets and structured FAQ content should describe verified services and locations rather than imply an unverified ranking.
+
+**How to apply:** Use natural service terms in titles and descriptions, and use the site's current canonical base URL in metadata and structured data.
 
 **Pre-existing TS errors (safe to ignore):** Profile.tsx `dir` prop, routes.ts ObjectId overload, index.ts duplicate key — all existed before; dev server uses esbuild and ignores them.

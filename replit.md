@@ -201,8 +201,8 @@ the set is incomplete, payment fails closed instead of mixing sources. Admin
 settings are a fallback only when no Rajhi environment values are configured.
 
 Production credential priority: complete Vercel environment set first; admin settings only when no Rajhi environment values are configured.
-Production callback URL: `https://www.tuwaiqassociation.sa/api/donations/rajhi-callback`
-Set `APP_URL=https://www.tuwaiqassociation.sa` in production env vars.
+Production callback URL: `https://tuwaiq.tuwaiqassociation.sa/api/donations/rajhi-callback`
+Set `APP_URL=https://tuwaiq.tuwaiqassociation.sa` and `BASE_URL` to the same host in production. Register the new callback with the payment provider before publishing the host redirect.
 
 Flow: POST /api/donations → buildRajhiPayment() → build redirect URL → frontend redirects donor →
 Al Rajhi gateway page → Neoleap POSTs to /api/donations/rajhi-callback → verifyRajhiCallback() → redirect /payment-result
@@ -212,7 +212,7 @@ Al Rajhi gateway page → Neoleap POSTs to /api/donations/rajhi-callback → ver
 - `SESSION_SECRET` — Session secret key
 - `SMTP2GO_API_KEY` — Email API key (primary)
 - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` — SMTP fallback
-- `APP_URL` — Base URL for links (production: https://www.tuwaiqassociation.sa)
+- `APP_URL` — Base URL for links (production: https://tuwaiq.tuwaiqassociation.sa)
 - `RAJHI_TRANPORTAL_ID`, `RAJHI_TRANPORTAL_PASSWORD`, `RAJHI_RESOURCE_KEY` — production gateway secrets; configure all three together in Vercel
 
 ## File Structure

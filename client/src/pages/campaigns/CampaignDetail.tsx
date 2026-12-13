@@ -49,7 +49,7 @@ export default function CampaignDetail() {
 
   const campaignUrl = typeof window !== "undefined"
     ? `${window.location.origin}/campaigns/${id}`
-    : `https://tuwaiqassociation.sa/campaigns/${id}`;
+    : `https://tuwaiq.tuwaiqassociation.sa/campaigns/${id}`;
 
   const handleCopyLink = async () => {
     try {

@@ -20,7 +20,7 @@ export default function DonationSuccess() {
   const [copied, setCopied] = useState(false);
   const { toast } = useToast();
 
-  const siteUrl = "https://tuwaiqassociation.sa";
+  const siteUrl = window.location.origin;
   const shareText = `🤲 ساهمت في ${campaignName} بمبلغ ${amount} ريال عبر جمعية طويق للخدمات الإنسانية\n\nيمكنك التبرع أيضاً: ${siteUrl}/donate`;
 
   const handleWhatsApp = () => {

@@ -4,6 +4,14 @@
  */
 import { Request, Response, NextFunction } from "express";
 import crypto from "crypto";
+import { CANONICAL_PUBLIC_URL } from "./publicUrl";
+
+const CANONICAL_HOST = new URL(CANONICAL_PUBLIC_URL).host;
+const SITE_HOSTS = new Set([
+  "tuwaiqassociation.sa",
+  "www.tuwaiqassociation.sa",
+  CANONICAL_HOST,
+]);
 
 // ─── 1. NoSQL / Prototype pollution sanitizer (PCI DSS 6.2.4) ────────────────
 
@@ -101,13 +109,11 @@ export function enforceHttps(req: Request, res: Response, next: NextFunction) {
   const proto = req.headers["x-forwarded-proto"] as string | undefined;
   const host  = (req.headers.host || "").replace(/:\d+$/, ""); // strip port if any
 
-  // Vercel canonicalizes the apex domain to www. Keep API and callback
-  // requests on the same hostname so OAuth session cookies are preserved.
-  const canonicalHost = host.toLowerCase() === "tuwaiqassociation.sa"
-    ? "www.tuwaiqassociation.sa"
-    : host;
+  // Keep the apex, www alias, and new subdomain on one canonical host.
+  const canonicalHost = SITE_HOSTS.has(host.toLowerCase()) ? CANONICAL_HOST : host;
   if (canonicalHost !== host || (proto && proto !== "https")) {
-    return res.redirect(301, `https://${canonicalHost}${req.url}`);
+    // 308 preserves POST bodies for gateway callbacks during the domain move.
+    return res.redirect(308, `https://${canonicalHost}${req.url}`);
   }
 
   next();
